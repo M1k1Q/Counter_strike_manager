@@ -6,17 +6,43 @@ from app import models
 from app.api.schemas.player_schema import (
     PlayerCreate,
     PlayerResponse,
+    PlayerRoleOptionsResponse,
+    PlayerRoleUpdateResponse,
     PlayerTrainingRequest,
+    PlayerTrainingResponse,
     UserTeamYearlyPlayerRatingResponse,
 )
+from app.api.schemas.team_schema import PlayerRoleUpdate
 from app.database import get_db
+from app.domain.player_roles import base_role, playing_role
 from app.services.player_development_service import train_player, train_player_form
+from app.services.player_rating_service import rating_for_role, team_rank_context
+from app.services.role_plan_service import RolePlanner
 from app.services.transfer_service import (
     ensure_transfers_unlocked,
     withdraw_pending_buyout_offers,
 )
 
 router = APIRouter()
+
+SUPPORTED_ROLES = {"entry", "support", "awper", "lurker"}
+
+
+def _get_player(player_id: int, db: Session) -> models.Player:
+    player = db.query(models.Player).filter(models.Player.id == player_id).first()
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+    return player
+
+
+def _team_for_player(player: models.Player, teams_by_id: dict[int, models.Team]):
+    return teams_by_id.get(player.team_id)
+
+
+def _player_payload(player: models.Player, response_type, **values):
+    payload = PlayerResponse.model_validate(player).model_dump()
+    payload.update(values)
+    return response_type(**payload)
 
 
 @router.post("/players", response_model=PlayerResponse)
@@ -40,6 +66,78 @@ def create_player(player: PlayerCreate, db: Session = Depends(get_db)):
 @router.get("/players", response_model=List[PlayerResponse])
 def get_players(db: Session = Depends(get_db)):
     return db.query(models.Player).all()
+
+
+@router.get("/players/{player_id}/role-options", response_model=PlayerRoleOptionsResponse)
+def get_player_role_options(player_id: int, db: Session = Depends(get_db)):
+    player = _get_player(player_id, db)
+    teams_by_id, max_rank = team_rank_context(db)
+    team = _team_for_player(player, teams_by_id)
+    planner = RolePlanner(db.query(models.Player).all())
+    return planner.options_for(player, team.ranking if team else None, max_rank)
+
+
+@router.patch("/players/{player_id}/role", response_model=PlayerRoleUpdateResponse)
+def update_player_role(player_id: int, role_update: PlayerRoleUpdate, db: Session = Depends(get_db)):
+    player = _get_player(player_id, db)
+    fields = role_update.model_fields_set
+    previous_role = playing_role(player) or None
+    previous_rating = int(player.Rating or 70)
+
+    new_role = role_update.role
+    legacy_igl = "role" in fields and (new_role or "").lower() == "igl"
+
+    if "role" in fields and not legacy_igl:
+        normalized = (new_role or "").strip()
+        if normalized and normalized.lower() not in SUPPORTED_ROLES:
+            raise HTTPException(status_code=400, detail="Unsupported playing role")
+        player.selected_role = normalized or None
+
+    # A captain appointment never consumes the player's playing-role slot.
+    affected_players = [player]
+    appointment = role_update.is_igl if "is_igl" in fields else True if legacy_igl else None
+    if appointment is not None:
+        player.is_igl = appointment
+        if appointment and player.team_id:
+            for teammate in db.query(models.Player).filter(
+                models.Player.team_id == player.team_id,
+                models.Player.id != player.id,
+            ).all():
+                teammate.is_igl = False
+                teammate.role = base_role(teammate.role)
+                teammate.selected_role = base_role(teammate.selected_role)
+                affected_players.append(teammate)
+
+    player.role = base_role(player.role)
+    player.selected_role = base_role(player.selected_role)
+
+    # Role changes are allowed to lower OVR: the role weights now define the rating.
+    if "role" in fields or "is_igl" in fields:
+        teams_by_id, max_rank = team_rank_context(db)
+        team = _team_for_player(player, teams_by_id)
+        for affected in affected_players:
+            ceiling = max(70, int(affected.potential or 99))
+            affected.Rating = min(
+                99,
+                ceiling,
+                rating_for_role(
+                    affected,
+                    playing_role(affected),
+                    team.ranking if team else None,
+                    max_rank,
+                ),
+            )
+
+    db.commit()
+    db.refresh(player)
+
+    return _player_payload(
+        player,
+        PlayerRoleUpdateResponse,
+        previous_role=previous_role,
+        previous_rating=previous_rating,
+        rating_delta=int(player.Rating or 70) - previous_rating,
+    )
 
 
 @router.get(
@@ -101,15 +199,13 @@ def remove_player_from_transfer_list(player_id: int, db: Session = Depends(get_d
     return player
 
 
-@router.post("/players/{player_id}/train", response_model=PlayerResponse)
+@router.post("/players/{player_id}/train", response_model=PlayerTrainingResponse)
 def train_owned_player(
     player_id: int,
     request: PlayerTrainingRequest,
     db: Session = Depends(get_db),
 ):
-    player = db.query(models.Player).filter(models.Player.id == player_id).first()
-    if not player:
-        raise HTTPException(status_code=404, detail="Player not found")
+    player = _get_player(player_id, db)
 
     manager = db.query(models.Manager).first()
     if not manager or not manager.team_id:
@@ -117,14 +213,11 @@ def train_owned_player(
     if player.team_id != manager.team_id:
         raise HTTPException(status_code=403, detail="You can only train players on your team")
 
-    teams = db.query(models.Team).all()
-    max_rank: int = int(
-        max(
-            (int(team.ranking) for team in teams if team.ranking is not None),
-            default=16,
-        )
-    )
-    team = db.query(models.Team).filter(models.Team.id == player.team_id).first()
+    previous_role = playing_role(player) or None
+    previous_rating = int(player.Rating or 70)
+
+    teams_by_id, max_rank = team_rank_context(db)
+    team = _team_for_player(player, teams_by_id)
     team_rank = int(team.ranking) if team and team.ranking is not None else None
     calendar_state = db.query(models.CalendarState).first()
     if not calendar_state:
@@ -150,7 +243,17 @@ def train_owned_player(
 
     db.commit()
     db.refresh(player)
-    return player
+
+    new_role = playing_role(player) or None
+    return _player_payload(
+        player,
+        PlayerTrainingResponse,
+        previous_role=previous_role,
+        new_role=new_role,
+        role_changed=new_role != previous_role,
+        previous_rating=previous_rating,
+        rating_delta=int(player.Rating or 70) - previous_rating,
+    )
 
 
 @router.post("/players/form-train-squad", response_model=List[PlayerResponse])

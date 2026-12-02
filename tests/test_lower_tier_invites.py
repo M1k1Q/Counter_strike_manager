@@ -62,3 +62,26 @@ def test_elite_events_keep_their_top16_invitations():
     assert service.check_invite_status(event, models.Team(name='Top', ranking=1))['invited']
     assert not service.check_invite_status(event, models.Team(name='Lower', ranking=17))['invited']
     assert all(event['max_rank'] == 17 for event in LOWER_TIER_EVENTS)
+
+
+def test_schedule_updates_unstarted_events_but_preserves_history(ranked_pool):
+    db = ranked_pool
+    upcoming = models.Tournament(name='ESL Pro League Autumn', tier='S-Tier', year=2030,
+                                 month=9, min_rank_required=16, status='upcoming')
+    completed = models.Tournament(name='IEM Rio', tier='A-Tier', year=2030,
+                                  month=8, min_rank_required=16, status='completed')
+    db.add_all([upcoming, completed])
+    db.commit()
+    TournamentService(db).ensure_circuit_tournaments(2030)
+    assert upcoming.month == 8
+    assert completed.month == 8
+
+
+def test_elite_event_does_not_seed_teams_below_cutoff(ranked_pool):
+    db = ranked_pool
+    event = models.Tournament(name='IEM Rio', tier='A-Tier', year=2030,
+                              month=9, min_rank_required=16, status='upcoming')
+    db.add(event)
+    db.commit()
+    TournamentService(db).initialize_tournament(event.id)
+    assert {p.team.ranking for p in event.participants} == set(range(1, 17))

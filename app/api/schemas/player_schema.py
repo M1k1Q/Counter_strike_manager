@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 
 class PlayerBase(BaseModel):
@@ -62,6 +62,58 @@ class PlayerTrainingRequest(BaseModel):
         "utility",
         "impact",
     ]
+
+
+class PlayerTrainingResponse(PlayerResponse):
+    previous_role: Optional[str] = None
+    new_role: Optional[str] = None
+    role_changed: bool = False
+    previous_rating: int
+    rating_delta: int
+
+
+class PlayerRoleUpdateResponse(PlayerResponse):
+    previous_role: Optional[str] = None
+    previous_rating: int
+    rating_delta: int
+
+
+class RoleStatGap(BaseModel):
+    stat: str
+    label: str
+    current: float
+    current_percentile: float
+    target_percentile: float
+    target_value: float
+    gap: float
+    clicks: int
+    weight: float
+    priority: float
+
+
+class RoleOption(BaseModel):
+    role: str
+    viable: bool = True
+    fit: float
+    projected_rating: int
+    rating_delta: int
+    trained_rating: int
+    capped_by_potential: bool = False
+    total_clicks: int
+    gaps: List[RoleStatGap]
+
+
+class PlayerRoleOptionsResponse(BaseModel):
+    player_id: int
+    player: str
+    natural_role: str
+    selected_role: Optional[str] = None
+    is_igl: bool
+    current_rating: int
+    potential: Optional[int] = None
+    recommended_role: Optional[str] = None
+    best_rating_role: Optional[str] = None
+    options: List[RoleOption]
 
 
 class UserTeamYearlyPlayerRatingResponse(BaseModel):

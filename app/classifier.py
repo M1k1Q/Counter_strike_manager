@@ -1,6 +1,8 @@
 import os
 import numpy as np
 import pandas as pd
+import math
+
 
 # ---------------------------------------------------------------------------
 # Archetype profiles
@@ -116,7 +118,6 @@ def classify_players(df_raw: pd.DataFrame) -> pd.DataFrame:
     df = _parse_numeric(df_raw)
     df_pct = _percentile_rank(df)
 
-    roles = list(ROLE_ARCHETYPES.keys())
     assigned_roles = []
     confidence_scores = []
     all_role_scores = []
@@ -125,42 +126,9 @@ def classify_players(df_raw: pd.DataFrame) -> pd.DataFrame:
     for i in df_pct.index:
         row = df_pct.loc[i]
 
-        distances: dict[str, float] = {
-            role: _weighted_distance(row, archetype)
-            for role, archetype in ROLE_ARCHETYPES.items()
-        }
-        
-        # 1. Support boost: strictly for low-aggression, high-utility players
-        if (
-            row.get("Utility", 0) >= 60
-            and row.get("Firepower", 100) <= 45
-            and row.get("Opening", 100) <= 40
-            and row.get("Entrying", 100) <= 50
-            and row.get("Trading", 0) >= 25
-        ):
-            distances["support"] *= 0.3
-
-        # 2. Entry boost: for players with dominant Entrying scores (e.g. karrigan = 89)
-        if row.get("Entrying", 0) >= 70:
-            distances["entry"] *= 0.5
-
-        # Hard gate AWPer role if sniping stat is too low
-        sniping_raw = row.get("Sniping", 0.0)
-        if pd.isna(sniping_raw) or float(sniping_raw) < AWPER_SNIPING_THRESHOLD_RAW:
-            distances["awper"] = float("inf")
-
+        distances = role_distances(row)
         best_role = min(distances, key=lambda r: distances[r])
-
-        finite_distances = {r: d for r, d in distances.items() if d != float("inf")}
-        similarities = {r: 1.0 / (1.0 + d) for r, d in finite_distances.items()}
-
-        for r in roles:
-            if r not in similarities:
-                similarities[r] = 0.0
-
-        total_sim = sum(similarities.values())
-        norm_sim = {r: round((s / total_sim) * 100, 1) if total_sim > 0 else 0.0
-                    for r, s in similarities.items()}
+        norm_sim = role_similarities(distances)
 
         assigned_roles.append(best_role)
         confidence_scores.append(norm_sim[best_role])
@@ -194,3 +162,34 @@ def load_and_classify(csv_path: str = "hltv_team_player_stats_2026.csv") -> pd.D
     
     df = pd.read_csv(csv_path, engine="python", on_bad_lines="skip")
     return classify_players(df)
+
+
+def role_distances(row_pct: pd.Series) -> dict[str, float]:
+    distances = {
+        role: _weighted_distance(row_pct, archetype)
+        for role, archetype in ROLE_ARCHETYPES.items()
+    }
+
+    if (
+        row_pct.get("Utility", 0) >= 60
+        and row_pct.get("Firepower", 100) <= 45
+        and row_pct.get("Opening", 100) <= 40
+        and row_pct.get("Entrying", 100) <= 50
+        and row_pct.get("Trading", 0) >= 25
+    ):
+        distances["support"] *= 0.3
+    if row_pct.get("Entrying", 0) >= 70:
+        distances["entry"] *= 0.5
+    sniping_raw = row_pct.get("Sniping", 0.0)
+    if pd.isna(sniping_raw) or float(sniping_raw) < AWPER_SNIPING_THRESHOLD_RAW:
+        distances["awper"] = math.inf
+    return distances
+
+
+def role_similarities(distances: dict[str, float]) -> dict[str, float]:
+    finite_distances = {role: dist for role, dist in distances.items() if math.isfinite(dist)}
+    sims = {role: 1.0 / (1.0 + dist) for role, dist in finite_distances.items()}
+    total = sum(sims.values())
+    return {role: round(sims.get(role, 0.0) / total * 100, 1) if total else 0.0
+            for role in ROLE_ARCHETYPES
+    }

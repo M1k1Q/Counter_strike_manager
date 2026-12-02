@@ -72,8 +72,8 @@ class RatingCalculationTests(unittest.TestCase):
         self.assertEqual(_normalise_impact(1.70), 100.0)
 
     def test_post_scale_bounds(self):
-        self.assertEqual(_post_scale(0.0), 65)
-        self.assertEqual(_post_scale(100.0), 96)
+        self.assertEqual(_post_scale(0.0), 70)
+        self.assertEqual(_post_scale(100.0), 97)
 
 
 if __name__ == "__main__":

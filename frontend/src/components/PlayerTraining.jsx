@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import StatBar from './StatBar'
 import PlayerAvatar from './PlayerAvatar'
+import { fetchTeamRoleOptions } from '../api/roleOptions'
 
 const TRAINING_STATS = [
   ['firepower', 'Firepower'],
@@ -14,6 +15,15 @@ const TRAINING_STATS = [
 ]
 
 const DEVELOPMENT_STOP_AGE = 32
+
+const ROLE_LABELS = {
+  awper: 'AWPer',
+  entry: 'Entry',
+  support: 'Support',
+  lurker: 'Lurker',
+}
+
+const formatDelta = (delta) => `${delta > 0 ? '+' : ''}${delta}`
 
 function getDisplayRating(player) {
   const value = player?.Rating ?? player?.rating ?? player?.overall_rating ?? 0
@@ -51,6 +61,9 @@ function PlayerTraining({ team, gameDate, onSaved }) {
   const [message, setMessage] = useState(null)
   const [yearlyRatings, setYearlyRatings] = useState([])
   const [yearlyRatingsError, setYearlyRatingsError] = useState(null)
+  const [roleOptions, setRoleOptions] = useState({})
+  const [targetRoles, setTargetRoles] = useState({})
+  const [roleOptionsError, setRoleOptionsError] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -72,12 +85,50 @@ function PlayerTraining({ team, gameDate, onSaved }) {
     return () => { cancelled = true }
   }, [team?.id])
 
+  const loadRoleOptions = async () => {
+    if (!team?.id) return
+    try {
+      const data = await fetchTeamRoleOptions(team.id)
+      setRoleOptions(Object.fromEntries(data.map(entry => [entry.player_id, entry])))
+      setRoleOptionsError(null)
+    } catch (err) {
+      setRoleOptionsError(err.message || 'Unable to load role plans')
+    }
+  }
+
+  useEffect(() => {
+    if (!team?.id) return
+    let cancelled = false
+    fetchTeamRoleOptions(team.id)
+      .then((data) => {
+        if (cancelled) return
+        setRoleOptions(Object.fromEntries(data.map(entry => [entry.player_id, entry])))
+        setRoleOptionsError(null)
+      })
+      .catch((err) => {
+        if (!cancelled) setRoleOptionsError(err.message || 'Unable to load role plans')
+      })
+    return () => { cancelled = true }
+  }, [team?.id, players.length])
+
+  const targetRoleFor = (player) => {
+    const explicit = targetRoles[player.id]
+    if (explicit) return explicit
+    const info = roleOptions[player.id]
+    return (player.selected_role || info?.natural_role || player.role || 'entry').trim().toLowerCase()
+  }
+
+  const optionFor = (player, role) => {
+    const target = (role || '').trim().toLowerCase()
+    return (roleOptions[player.id]?.options || []).find(option => option.role === target) || null
+  }
+
   const setStatForPlayer = (playerId, stat) => {
     setSelectedStats((prev) => ({ ...prev, [playerId]: stat }))
   }
 
-  const handleTrain = async (player) => {
-    const stat = selectedStats[player.id] || 'firepower'
+  const handleTrain = async (player, statOverride) => {
+    const stat = statOverride || selectedStats[player.id] || 'firepower'
     setTrainingId(player.id)
     setMessage(null)
 
@@ -90,11 +141,17 @@ function PlayerTraining({ team, gameDate, onSaved }) {
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.detail || 'Unable to train player')
 
+      const ratingDelta = Number(data.rating_delta || 0)
+      const ratingText = ratingDelta ? ` OVR ${formatDelta(ratingDelta)}.` : ''
+      const roleText = data.role_changed && data.new_role
+        ? ` Role changed to ${ROLE_LABELS[data.new_role] || data.new_role}.`
+        : ''
       setMessage({
-        text: `${data.player || player.player} improved ${TRAINING_STATS.find(([value]) => value === stat)?.[1] || stat}.`,
+        text: `${data.player || player.player} improved ${TRAINING_STATS.find(([value]) => value === stat)?.[1] || stat}.${ratingText}${roleText}`,
         type: 'success',
       })
       if (onSaved) onSaved()
+      await loadRoleOptions()
     } catch (err) {
       setMessage({
         text: err.message || 'Training failed. Please try again.',
@@ -136,6 +193,9 @@ function PlayerTraining({ team, gameDate, onSaved }) {
           const blockReason = getTrainBlockReason(player, selectedStat, gameDate)
           const isTraining = trainingId === player.id
           const trainingPoints = getMonthlyTrainingPoints(player, gameDate)
+          const targetRole = targetRoleFor(player)
+          const plan = optionFor(player, targetRole)
+          const planOptions = roleOptions[player.id]?.options || []
 
           return (
             <article key={player.id} className="player-training-card">
@@ -167,6 +227,67 @@ function PlayerTraining({ team, gameDate, onSaved }) {
                 <StatBar label="Trading" value={player.trading} />
                 <StatBar label="Utility" value={player.utility} />
                 <StatBar label="Impact" value={player.impact} />
+              </div>
+
+              <div className="player-training-role-plan">
+                <div className="player-training-role-head">
+                  <label className="offer-label" htmlFor={`train-role-${player.id}`}>
+                    Role development plan
+                  </label>
+                  <select
+                    id={`train-role-${player.id}`}
+                    className="offer-input"
+                    value={targetRole}
+                    disabled={isTraining || planOptions.length === 0}
+                    onChange={(event) => setTargetRoles((prev) => ({ ...prev, [player.id]: event.target.value }))}
+                  >
+                    {planOptions.map(option => (
+                      <option key={option.role} value={option.role}>
+                        {ROLE_LABELS[option.role] || option.role} · fit {Math.round(option.fit)}% · OVR {option.projected_rating} ({formatDelta(option.rating_delta)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {roleOptionsError && <p className="player-training-plan-error">{roleOptionsError}</p>}
+
+                {plan ? (
+                  <>
+                    <p className="player-training-plan-summary">
+                      OVR now {plan.projected_rating} ({formatDelta(plan.rating_delta)}) · after plan {plan.trained_rating} · {plan.total_clicks} training points
+                      {plan.capped_by_potential ? ` · capped by POT ${roleOptions[player.id]?.potential ?? ''}` : ''}
+                      {!plan.viable ? ' · AWPer requires Sniping 50+' : ''}
+                    </p>
+                    <ul className="player-training-plan-list">
+                      {plan.gaps.filter(gap => gap.clicks > 0).slice(0, 4).map(gap => {
+                        const gapBlock = getTrainBlockReason(player, gap.stat, gameDate)
+                        return (
+                          <li key={gap.stat}>
+                            <span className="player-training-plan-stat">{gap.label}</span>
+                            <span className="player-training-plan-gap">
+                              {Math.round(gap.current)} → {Math.round(gap.target_value)} · {gap.clicks} pts
+                            </span>
+                            <button
+                              className="btn-secondary"
+                              type="button"
+                              disabled={Boolean(gapBlock) || isTraining}
+                              onClick={() => handleTrain(player, gap.stat)}
+                            >
+                              {gapBlock ? 'Blocked' : 'Train'}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {!plan.gaps.some(gap => gap.clicks > 0) && (
+                      <p className="player-training-plan-summary">
+                        No gaps left in this role's OVR stats.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="player-training-plan-summary">Role projections unavailable.</p>
+                )}
               </div>
 
               <div className="player-training-controls">

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import StatBar from './StatBar'
 import PlayerAvatar from './PlayerAvatar'
 import { CustomSelect } from './CustomSelect'
+import { fetchTeamRoleOptions } from '../api/roleOptions'
 
 const SLOT_LABELS = ['Player 1', 'Player 2', 'Player 3', 'Player 4', 'Player 5']
 const CS_MAPS = [
@@ -20,10 +21,38 @@ function TeamFormation({ team, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [appointingId, setAppointingId] = useState(null)
   const [message, setMessage] = useState(null)
+  const [roleOptions, setRoleOptions] = useState({})
+  const [roleOptionsError, setRoleOptionsError] = useState(null)
 
   useEffect(() => {
     setSelectedIds(players.filter(p => p.is_active_roster).map(p => p.id))
     setMessage(null)
+  }, [team?.id, players.length])
+
+  const loadRoleOptions = async () => {
+    if (!team?.id) return
+    try {
+      const data = await fetchTeamRoleOptions(team.id)
+      setRoleOptions(Object.fromEntries(data.map(entry => [entry.player_id, entry])))
+      setRoleOptionsError(null)
+    } catch (error) {
+      setRoleOptionsError(error.message)
+    }
+  }
+
+  useEffect(() => {
+    if (!team?.id) return
+    let cancelled = false
+    fetchTeamRoleOptions(team.id)
+      .then((data) => {
+        if (cancelled) return
+        setRoleOptions(Object.fromEntries(data.map(entry => [entry.player_id, entry])))
+        setRoleOptionsError(null)
+      })
+      .catch((error) => {
+        if (!cancelled) setRoleOptionsError(error.message)
+      })
+    return () => { cancelled = true }
   }, [team?.id, players.length])
 
   const toggle = (playerId) => {
@@ -60,8 +89,30 @@ function TeamFormation({ team, onSaved }) {
     } finally { setSaving(false) }
   }
 
+  const getDisplayRating = (p) => {
+    const v = p?.Rating ?? p?.rating ?? p?.overall_rating ?? 0
+    return Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0
+  }
+
+  const roleOptionFor = (player, role) => {
+    const target = (role || '').trim().toLowerCase()
+    if (!target) return null
+    return (roleOptions[player.id]?.options || []).find(option => option.role === target) || null
+  }
+
+  const formatDelta = (delta) => `${delta > 0 ? '+' : ''}${delta}`
+
   const updateAssignment = async (player, payload) => {
     if (appointingId !== null) return
+
+    const option = payload.role ? roleOptionFor(player, payload.role) : null
+    if (option && option.rating_delta < 0) {
+      const proceed = window.confirm(
+        `Switching ${player.player} to ${payload.role} drops OVR by ${Math.abs(option.rating_delta)}. Continue?`
+      )
+      if (!proceed) return
+    }
+
     setAppointingId(player.id)
     setMessage(null)
     try {
@@ -74,20 +125,11 @@ function TeamFormation({ team, onSaved }) {
         throw new Error(error.detail || 'Failed to update player assignment.')
       }
       if (onSaved) await onSaved()
+      await loadRoleOptions()
       setMessage({ text: 'Player assignment saved.', type: 'success' })
     } catch (error) {
       setMessage({ text: error.message, type: 'error' })
     } finally { setAppointingId(null) }
-  }
-
-  const getDisplayRating = (p) => {
-    const v = p?.Rating ?? p?.rating ?? p?.overall_rating ?? 0
-    return Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0
-  }
-  const getRoleFitBonus = (player) => {
-    const selectedRole = (player.selected_role || '').trim().toLowerCase()
-    if (!selectedRole) return 0
-    return (player.role || '').toLowerCase().split(/\s+/).includes(selectedRole) ? 1 : -1
   }
   const slots = SLOT_LABELS.map((label, i) => ({ label, player: players.find(p => p.id === selectedIds[i]) }))
   const sortedPlayers = [...players].sort((a, b) =>
@@ -117,18 +159,45 @@ function TeamFormation({ team, onSaved }) {
         </div>
         <div className="map-formation-hint">Configuring: <strong>{CS_MAPS.find(m => m.value === selectedMap)?.label}</strong> — <strong>{selectedSide === 'ct' ? 'CT Side' : 'T Side'}</strong></div>
       </div>
-      <div className="formation-pitch">{slots.map(({ label, player }, i) => (
+      <div className="formation-pitch">{slots.map(({ label, player }, i) => {
+        const effectiveRole = (player?.selected_role || roleOptions[player?.id]?.natural_role || player?.role || '').trim()
+        const selectedOption = player ? roleOptionFor(player, effectiveRole) : null
+        const planGaps = selectedOption
+          ? selectedOption.gaps.filter(gap => gap.clicks > 0).slice(0, 2)
+          : []
+        return (
         <div key={i} className={`formation-slot ${player ? 'filled' : ''}`}>
           {player ? <>
             <div className="formation-slot-number">{label}</div>
             <PlayerAvatar player={player} size={64} />
             <div className="formation-slot-name">{player.player}</div>
             <CustomSelect value={player.selected_role || ''} onChange={val => updateAssignment(player, { role: val })}
-              options={[{ value: '', label: 'Auto' }, ...['Lurker', 'Entry', 'AWPer', 'Support'].map(role => ({ value: role, label: role }))]}
+              options={[
+                { value: '', label: `Auto${selectedOption ? ` · ${selectedOption.projected_rating}` : ''}` },
+                ...['Lurker', 'Entry', 'AWPer', 'Support'].map(role => {
+                  const option = roleOptionFor(player, role)
+                  return {
+                    value: role,
+                    label: option
+                      ? `${role} · ${option.projected_rating} (${formatDelta(option.rating_delta)})`
+                      : role,
+                  }
+                }),
+              ]}
               className="formation-role-select-wrapper" />
-            <div className={`formation-role-fit ${getRoleFitBonus(player) > 0 ? 'positive' : getRoleFitBonus(player) < 0 ? 'negative' : 'neutral'}`}>
-              {getRoleFitBonus(player) > 0 ? '+1' : getRoleFitBonus(player) < 0 ? '-1' : '0'} Firepower
-            </div>
+            {selectedOption && (
+              <div className={`formation-role-fit ${selectedOption.rating_delta > 0 ? 'positive' : selectedOption.rating_delta < 0 ? 'negative' : 'neutral'}`}>
+                OVR {selectedOption.projected_rating} ({formatDelta(selectedOption.rating_delta)})
+              </div>
+            )}
+            {planGaps.length > 0 && (
+              <div className="formation-role-plan">
+                {planGaps.map(gap => (
+                  <span key={gap.stat}>{gap.label} {Math.round(gap.current)}→{Math.round(gap.target_value)}</span>
+                ))}
+              </div>
+            )}
+            {roleOptionsError && <div className="formation-role-plan error">{roleOptionsError}</div>}
             <button type="button" className={`formation-igl-toggle ${player.is_igl ? 'appointed' : ''}`}
               aria-pressed={Boolean(player.is_igl)} aria-label={`${player.is_igl ? 'Remove' : 'Appoint'} ${player.player} as IGL`}
               disabled={appointingId !== null} onClick={() => updateAssignment(player, { is_igl: !player.is_igl })}>
@@ -143,7 +212,8 @@ function TeamFormation({ team, onSaved }) {
             </div>
           </> : <><div className="formation-slot-empty-icon">⬡</div><div className="formation-slot-number">{label}</div></>}
         </div>
-      ))}</div>
+        )
+      })}</div>
       <div className="formation-pool-title">Select Players ({players.length} available)</div>
       <div className="formation-pool">{sortedPlayers.map(p => {
         const isSelected = selectedIds.includes(p.id)

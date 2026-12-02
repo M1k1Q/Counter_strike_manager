@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app import models
 from app.database import Base
-from app.api.routes.teams import update_player_role
+from app.api.routes.players import update_player_role
 from app.api.schemas.team_schema import PlayerRoleUpdate
 from app.api.schemas.player_schema import PlayerResponse
 from app.services.match_engine import MatchEngine

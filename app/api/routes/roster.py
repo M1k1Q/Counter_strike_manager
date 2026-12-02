@@ -3,9 +3,12 @@ from sqlalchemy.orm import Session
 from typing import List, Dict, Any
 
 from app import models
-from app.api.schemas.team_schema import CandidateSummaryResponse, RoleCountResponse, AutoIGLResponse, TeamRosterUpdate, PlayerResponse, PlayerRoleUpdate
+from app.api.schemas.player_schema import PlayerRoleOptionsResponse
+from app.api.schemas.team_schema import CandidateSummaryResponse, RoleCountResponse, AutoIGLResponse, TeamRosterUpdate, PlayerResponse
 from app.database import get_db
+from app.services.player_rating_service import team_rank_context
 from app.services.roster_service import RosterService
+from app.services.role_plan_service import RolePlanner
 
 router = APIRouter()
 
@@ -87,24 +90,15 @@ def update_active_roster(team_id: int, roster_update: TeamRosterUpdate, db: Sess
     return team.players
 
 
-@router.patch("/players/{player_id}/role", response_model=PlayerResponse)
-def update_player_role(player_id: int, role_update: PlayerRoleUpdate, db: Session = Depends(get_db)):
-    player = db.query(models.Player).filter(models.Player.id == player_id).first()
-    if not player:
-        raise HTTPException(status_code=404, detail="Player not found")
+@router.get("/teams/{team_id}/role-options", response_model=list[PlayerRoleOptionsResponse])
+def get_team_role_options(team_id: int, db: Session = Depends(get_db)):
+    team = db.query(models.Team).filter(models.Team.id == team_id).first()
+    if not team:
+        raise HTTPException(status_code=404, detail="Team not found")
 
-    new_role = role_update.role
-    if new_role and new_role.lower() == "igl":
-        player.is_igl = True
-        player.selected_role = new_role
-
-        if player.team_id:
-            other_players = db.query(models.Player).filter(models.Player.team_id == player.team_id, models.Player.id != player.id).all()
-            for other_player in other_players:
-                other_player.is_igl = False
-    else:
-        player.selected_role = new_role
-
-    db.commit()
-    db.refresh(player)
-    return player
+    _, max_rank = team_rank_context(db)
+    planner = RolePlanner(db.query(models.Player).all())
+    return [
+        planner.options_for(player, team.ranking, max_rank)
+        for player in team.players
+    ]

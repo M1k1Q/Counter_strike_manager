@@ -13,7 +13,7 @@ from app.api.routes.ai_buyouts import router as ai_buyouts_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.tournaments import router as tournaments_router
 from app.database import SessionLocal, engine, Base
-from app.services.player_rating_service import migrate_player_ratings
+from app.services.player_rating_service import migrate_player_ratings, migrate_role_ratings
 from app import models
 from contextlib import asynccontextmanager
 
@@ -126,6 +126,7 @@ _ensure_player_transfer_list_column()
 async def lifespan(_: FastAPI):
     with SessionLocal() as db:
         migrate_player_ratings(db)
+        migrate_role_ratings(db)
     yield
 
 

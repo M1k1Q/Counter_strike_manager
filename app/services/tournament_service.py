@@ -155,6 +155,17 @@ class TournamentService:
         total_teams = self.db.query(models.Team).count()
         events_to_schedule = ALL_SCHEDULED_EVENTS if total_teams >= 32 else CIRCUIT_EVENTS
 
+        # Schedule definitions can change after a save was created. Update only
+        # unstarted events; completed and seeded events are historical records.
+        scheduled = {event["name"]: event for event in events_to_schedule}
+        changed = False
+        for tournament in existing:
+            event = scheduled.get(tournament.name)
+            if (event and tournament.status == TournamentStatus.UPCOMING.value
+                    and not tournament.participants and tournament.month != event["month"]):
+                tournament.month = event["month"]
+                changed = True
+
         created = []
         for event in events_to_schedule:
             if event["name"] not in existing_names:
@@ -171,7 +182,7 @@ class TournamentService:
                 self.db.add(t)
                 created.append(t)
 
-        if created:
+        if created or changed:
             self.db.commit()
         return self.db.query(models.Tournament).filter(models.Tournament.year == year).order_by(models.Tournament.month.asc(), models.Tournament.prize_pool.desc()).all()
 
@@ -276,10 +287,9 @@ class TournamentService:
             tournament.min_rank_required = cutoff
         is_lower_tier = tournament.tier in [TournamentTier.B_TIER.value, TournamentTier.C_TIER.value]
         max_rank = self.event_max_rank(tournament)
-        if is_lower_tier:
-            eligible_teams = [team for team in eligible_teams
-                              if team.ranking and max_rank <= team.ranking <= cutoff]
-            eligible_team_ids = {team.id for team in eligible_teams}
+        eligible_teams = [team for team in eligible_teams
+                          if team.ranking and max_rank <= team.ranking <= cutoff]
+        eligible_team_ids = {team.id for team in eligible_teams}
 
         # Fill the event field after reserving the eligible manager slot:
         invited_teams = []

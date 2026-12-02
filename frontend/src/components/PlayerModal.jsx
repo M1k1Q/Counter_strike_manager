@@ -1,6 +1,18 @@
 import React, { useState, useEffect } from 'react'
 import StatBar from './StatBar'
 import PlayerAvatar from './PlayerAvatar'
+import { fetchPlayerRoleOptions } from '../api/roleOptions'
+
+const ROLE_LABELS = {
+  awper: 'AWPer',
+  entry: 'Entry',
+  support: 'Support',
+  lurker: 'Lurker',
+}
+
+const formatDelta = (delta) => `${delta > 0 ? '+' : ''}${delta}`
+
+const topTrainingGap = (option) => (option.gaps || []).find(gap => gap.clicks > 0) || null
 
 function PlayerModal({
   player,
@@ -16,6 +28,9 @@ function PlayerModal({
 }) {
   const [offerAmount, setOfferAmount] = useState('')
   const [offerError, setOfferError] = useState(null)
+  const [roleOptionsState, setRoleOptionsState] = useState({ playerId: null, data: null })
+  const [roleOptionsError, setRoleOptionsError] = useState(null)
+  const roleOptions = roleOptionsState.playerId === player?.id ? roleOptionsState.data : null
 
   const isFreeAgent = player ? player.team_id === null : false
   const isOnSelectedTeam = selectedTeam?.id === player?.team_id
@@ -36,6 +51,24 @@ function PlayerModal({
     }
     setOfferError(null)
   }, [player?.id, isPendingNegotiation])
+
+  useEffect(() => {
+    const playerId = player?.id
+    if (!playerId) return
+    let cancelled = false
+
+    fetchPlayerRoleOptions(playerId)
+      .then((data) => {
+        if (cancelled) return
+        setRoleOptionsState({ playerId, data })
+        setRoleOptionsError(null)
+      })
+      .catch((err) => {
+        if (!cancelled) setRoleOptionsError(err.message || 'Unable to load role projections')
+      })
+
+    return () => { cancelled = true }
+  }, [player?.id])
 
   if (!player) return null
 
@@ -170,6 +203,46 @@ function PlayerModal({
               <StatBar label="Entrying" value={player.entrying} />
               <StatBar label="Trading" value={player.trading} />
               <StatBar label="Utility" value={player.utility} />
+            </div>
+          )}
+
+          {roleOptionsError && <p className="offer-error">{roleOptionsError}</p>}
+
+          {roleOptions && (
+            <div className="modal-role-options">
+              <h3>Role projections</h3>
+              <p className="modal-role-hint">
+                OVR now uses the player's current stats in that role. After plan shows the rating once the listed training gaps are filled.
+              </p>
+              <table className="roster-table">
+                <thead>
+                  <tr>
+                    <th>Role</th>
+                    <th>Fit</th>
+                    <th>OVR now</th>
+                    <th>After plan</th>
+                    <th>Top training</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {roleOptions.options.map(option => {
+                    const gap = topTrainingGap(option)
+                    return (
+                      <tr key={option.role} className={option.viable ? '' : 'role-option-disabled'}>
+                        <td>{ROLE_LABELS[option.role] || option.role}</td>
+                        <td>{Math.round(option.fit)}%</td>
+                        <td>{option.projected_rating} ({formatDelta(option.rating_delta)})</td>
+                        <td>{option.trained_rating}</td>
+                        <td>
+                          {gap
+                            ? `${gap.label} ${Math.round(gap.current)}→${Math.round(gap.target_value)}`
+                            : '—'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
 

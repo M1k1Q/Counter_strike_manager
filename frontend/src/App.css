@@ -1812,6 +1812,19 @@ tbody tr:last-child td {
   color: var(--text-muted);
 }
 
+.formation-role-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.62rem;
+  line-height: 1.25;
+  color: var(--text-secondary);
+}
+
+.formation-role-plan.error {
+  color: #ff6b6b;
+}
+
 .formation-slot-name {
   font-size: 0.78rem;
   font-weight: 700;
@@ -2086,6 +2099,68 @@ tbody tr:last-child td {
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+.player-training-role-plan {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  background: rgba(56, 132, 255, 0.06);
+  border: 1px solid rgba(56, 132, 255, 0.18);
+}
+
+.player-training-role-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.player-training-role-head .offer-input {
+  flex: 1;
+  min-width: 220px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+}
+
+.player-training-plan-summary {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #a8b4c8;
+}
+
+.player-training-plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.player-training-plan-list li {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(120px, 1.4fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+}
+
+.player-training-plan-stat {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.player-training-plan-gap {
+  color: var(--text-secondary);
+}
+
+.player-training-plan-error {
+  margin: 0;
+  color: #ff6b6b;
+  font-size: 0.8rem;
+}
+
 .player-training-controls {
   display: grid;
   gap: 0.45rem;
@@ -2176,6 +2251,29 @@ tbody tr:last-child td {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
+}
+
+.modal-role-options {
+  margin: 1.15rem 0;
+}
+
+.modal-role-options h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+}
+
+.modal-role-hint {
+  margin: 0 0 0.6rem;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.modal-role-options .roster-table {
+  width: 100%;
+}
+
+.role-option-disabled {
+  opacity: 0.45;
 }
 
 .classified-role-tag {

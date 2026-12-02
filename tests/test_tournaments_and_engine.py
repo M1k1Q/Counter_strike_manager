@@ -356,7 +356,7 @@ def test_tournament_calendar_lifecycle(test_db):
     assert new_state.current_month == 2
 
 
-def test_tournament_skips_underfilled_team_and_invites_next_ranked_team(test_db):
+def test_tournament_does_not_backfill_outside_cutoff(test_db):
     underfilled_team = test_db.query(models.Team).filter_by(ranking=16).one()
     removed_player = (
         test_db.query(models.Player)
@@ -386,14 +386,8 @@ def test_tournament_skips_underfilled_team_and_invites_next_ranked_team(test_db)
 
     service = TournamentService(test_db)
     service.get_or_create_calendar_state()
-    state = service.start_current_month_tournaments()
-    tournament = state.active_tournament
-    assert tournament is not None
-
-    participant_team_ids = {participant.team_id for participant in tournament.participants}
-    assert len(participant_team_ids) == 16
-    assert underfilled_team.id not in participant_team_ids
-    assert next_ranked_team.id in participant_team_ids
+    with pytest.raises(ValueError, match="No tournament could be started"):
+        service.start_current_month_tournaments()
 
 
 def test_major_evps_bias_toward_deeper_playoff_runs(test_db):
@@ -946,6 +940,7 @@ def test_december_advance_finishes_bracket_before_archiving(test_db):
     tournament = models.Tournament(
         name="December Final",
         tier=TournamentTier.S_TIER.value,
+        min_rank_required=16,
         year=2026,
         month=12,
         status=TournamentStatus.ACTIVE.value,
