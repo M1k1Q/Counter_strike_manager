@@ -48,24 +48,40 @@ YEAR_END_ELIGIBLE_TIERS = {
 }
 YEAR_END_MIN_MAPS = 20
 YEAR_END_RATING_PRIOR = 1.00
-YEAR_END_PRIOR_MAPS = 15
+YEAR_END_PRIOR_MAPS = 45
 YEAR_END_TOP_OPPONENT_RANK = 20
-YEAR_END_SOS_WEIGHT = 0.08
+YEAR_END_SOS_WEIGHT = 0.04
+YEAR_END_MVP_BONUS = 0.02
+YEAR_END_EVP_BONUS = 0.006
+YEAR_END_TEAM_STRENGTH_WEIGHT = 0.03
 
 
 def _year_end_ranking_score(
     rating: float,
     maps_played: int,
     maps_vs_top20: int = 0,
+    mvp_count: int = 0,
+    evp_count: int = 0,
+    team_rank: Optional[int] = None,
 ) -> float:
-    """Bayesian-smoothed rating with a small boost for maps vs top-20 teams."""
+    """Balance performance, sample size, event honors, competition, and team strength."""
     maps = max(0, int(maps_played))
     adj_rating = (
         (rating * maps) + (YEAR_END_RATING_PRIOR * YEAR_END_PRIOR_MAPS)
     ) / (maps + YEAR_END_PRIOR_MAPS)
     top20_share = (maps_vs_top20 / maps) if maps > 0 else 0.0
     top20_share = max(0.0, min(1.0, top20_share))
-    return adj_rating * (1.0 + YEAR_END_SOS_WEIGHT * top20_share)
+    sos_bonus = YEAR_END_SOS_WEIGHT * top20_share
+    award_bonus = (
+        max(0, int(mvp_count)) * YEAR_END_MVP_BONUS
+        + min(10, max(0, int(evp_count))) * YEAR_END_EVP_BONUS
+    )
+    team_rank_value = int(team_rank) if team_rank is not None else None
+    team_strength = (
+        max(0.0, min(1.0, (21.0 - team_rank_value) / 20.0))
+        if team_rank_value and team_rank_value > 0 else 0.0
+    )
+    return adj_rating * (1.0 + sos_bonus) + award_bonus + YEAR_END_TEAM_STRENGTH_WEIGHT * team_strength
 
 
 def _maps_vs_top_opponents(
@@ -275,6 +291,7 @@ class TournamentService:
             team for team in all_teams
             if roster_counts.get(team.id, 0) >= 5
         ]
+        rostered_teams = eligible_teams.copy()
 
         manager = self.db.query(models.Manager).first()
         user_team = manager.team if (manager and manager.team) else None
@@ -316,6 +333,24 @@ class TournamentService:
             if user_included and t.id == user_team.id:
                 continue
             invited_teams.append(t)
+
+        # Keep elite events playable when the exact rank band is short because
+        # some qualified teams are unavailable for another concurrent event.
+        # Exact-band invites always take priority; lower-tier events retain
+        # their strict #17+ boundary and never use this fallback.
+        if len(invited_teams) < field_size and not is_lower_tier:
+            invited_ids = {team.id for team in invited_teams}
+            fallback_teams = sorted(
+                rostered_teams,
+                key=lambda team: (team.ranking is None, team.ranking or 999, team.id),
+            )
+            for team in fallback_teams:
+                if len(invited_teams) >= field_size:
+                    break
+                if team.id in busy_team_ids or team.id in invited_ids:
+                    continue
+                invited_teams.append(team)
+                invited_ids.add(team.id)
 
         if len(invited_teams) < field_size:
             if is_lower_tier:
@@ -1064,6 +1099,120 @@ class TournamentService:
                         "event_rating": stat.rating,
                         "placement": stat.placement,
                     })
+
+        # Rebuild the newest season from every eligible-event archive row so
+        # the revised score can reorder and replace old Top 20 entries.
+        if seasons:
+            latest_year = max(seasons)
+            eligible_events = self.db.query(models.Tournament).filter(
+                    models.Tournament.year == latest_year,
+                    models.Tournament.tier.in_(YEAR_END_ELIGIBLE_TIERS),
+                ).all()
+            eligible_event_ids = [event.id for event in eligible_events]
+            archived_event_rows = (
+                self.db.query(models.TournamentPlayerStatArchive, models.Tournament)
+                .join(
+                    models.Tournament,
+                    models.Tournament.id == models.TournamentPlayerStatArchive.tournament_id,
+                )
+                .filter(models.Tournament.id.in_(eligible_event_ids))
+                .order_by(models.Tournament.month.asc())
+                .all()
+            ) if eligible_event_ids else []
+
+            season_totals: Dict[int, Dict[str, Any]] = {}
+            for stat, tournament in archived_event_rows:
+                total = season_totals.setdefault(stat.player_id, {
+                    "player_id": stat.player_id,
+                    "player_name": stat.player_name,
+                    "team_id": stat.team_id,
+                    "team_name": stat.team_name,
+                    "role": stat.role,
+                    "maps_played": 0,
+                    "kills": 0,
+                    "deaths": 0,
+                    "assists": 0,
+                    "rating_sum": 0.0,
+                    "adr_sum": 0.0,
+                    "mvp_count": 0,
+                    "evp_count": 0,
+                    "honors": [],
+                })
+                total["player_name"] = stat.player_name
+                total["team_id"] = stat.team_id
+                total["team_name"] = stat.team_name
+                total["role"] = stat.role
+                total["maps_played"] += stat.maps_played
+                total["kills"] += stat.kills
+                total["deaths"] += stat.deaths
+                total["assists"] += stat.assists
+                total["rating_sum"] += stat.rating * stat.maps_played
+                total["adr_sum"] += stat.adr * stat.maps_played
+                total["mvp_count"] += stat.award == "MVP"
+                total["evp_count"] += bool(stat.award and stat.award.startswith("EVP #"))
+                if stat.award:
+                    total["honors"].append({
+                        "event_name": tournament.name,
+                        "month": tournament.month,
+                        "award": stat.award,
+                        "event_rating": stat.rating,
+                        "placement": stat.placement,
+                    })
+
+            candidates = [
+                player for player in season_totals.values()
+                if player["maps_played"] >= YEAR_END_MIN_MAPS
+            ]
+            team_ids = {player["team_id"] for player in candidates if player["team_id"] is not None}
+            team_ranks = {
+                team.id: team.ranking
+                for team in self.db.query(models.Team).filter(models.Team.id.in_(team_ids)).all()
+            } if team_ids else {}
+            maps_vs_top20 = _maps_vs_top_opponents(
+                self.db,
+                eligible_event_ids,
+                [player["player_id"] for player in candidates],
+            )
+            ranked_players = []
+            for player in candidates:
+                maps = player["maps_played"]
+                player["rating"] = round(player["rating_sum"] / maps, 2)
+                player["adr"] = round(player["adr_sum"] / maps, 1)
+                player["kd_diff"] = player["kills"] - player["deaths"]
+                player["kd_ratio"] = round(player["kills"] / max(1, player["deaths"]), 2)
+                player["ranking_score"] = _year_end_ranking_score(
+                    player["rating_sum"] / maps,
+                    maps,
+                    maps_vs_top20.get(player["player_id"], 0),
+                    player["mvp_count"],
+                    player["evp_count"],
+                    team_ranks.get(player["team_id"]),
+                )
+                ranked_players.append(player)
+            ranked_players.sort(
+                key=lambda player: (
+                    player["ranking_score"],
+                    player["mvp_count"],
+                    player["evp_count"],
+                    player["maps_played"],
+                    player["kd_diff"],
+                ),
+                reverse=True,
+            )
+            if ranked_players:
+                latest_players = []
+                response_fields = (
+                    "player_id", "player_name", "team_name", "role", "maps_played",
+                    "kills", "deaths", "assists", "kd_diff", "kd_ratio", "adr",
+                    "rating", "mvp_count", "evp_count", "honors",
+                )
+                for rank, player in enumerate(ranked_players[:20], 1):
+                    latest_players.append({
+                        **{field: player[field] for field in response_fields},
+                        "rank": rank,
+                    })
+                seasons[latest_year] = latest_players
+
         return [{"year": year, "players": players} for year, players in seasons.items()]
 
     def archive_year_end_stats(self, year: int) -> None:
@@ -1091,6 +1240,7 @@ class TournamentService:
             total = bucket.setdefault(player["player_id"], {
                 "player_id": player["player_id"],
                 "player_name": player["player_name"],
+                "team_id": player["team_id"],
                 "team_name": player["team_name"],
                 "role": player["role"],
                 "maps_played": 0,
@@ -1105,6 +1255,7 @@ class TournamentService:
             })
             maps_played = player["maps_played"]
             total["player_name"] = player["player_name"]
+            total["team_id"] = player["team_id"]
             total["team_name"] = player["team_name"]
             total["role"] = player["role"]
             total["maps_played"] += maps_played
@@ -1153,6 +1304,15 @@ class TournamentService:
                     _accumulate(top20_totals, player)
 
         sos_counts = _maps_vs_top_opponents(self.db, a_plus_tournament_ids)
+        season_team_ids = {
+            player["team_id"]
+            for player in top20_totals.values()
+            if player.get("team_id") is not None
+        }
+        team_ranks = {
+            team.id: team.ranking
+            for team in self.db.query(models.Team).filter(models.Team.id.in_(season_team_ids)).all()
+        } if season_team_ids else {}
         for player_id, total in top20_totals.items():
             total["maps_vs_top20"] = sos_counts.get(player_id, 0)
 
@@ -1169,6 +1329,9 @@ class TournamentService:
                 player["rating_sum"] / maps_played,
                 maps_played,
                 player.get("maps_vs_top20", 0),
+                player["mvp_count"],
+                player["evp_count"],
+                team_ranks.get(player.get("team_id")),
             )
             ranked_players.append(player)
         ranked_players.sort(
@@ -1329,8 +1492,10 @@ class TournamentService:
             if not tournament.participants:
                 try:
                     self.initialize_tournament(tournament.id)
-                except ValueError:
-                    continue
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Unable to start scheduled event {tournament.name}: {exc}"
+                    ) from exc
 
         manager = self.db.query(models.Manager).first()
         manager_team_id = manager.team_id if manager else None
@@ -1380,8 +1545,10 @@ class TournamentService:
             if not tourney.participants:
                 try:
                     self.initialize_tournament(tourney.id)
-                except ValueError:
-                    continue
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Unable to play scheduled event {tourney.name}: {exc}"
+                    ) from exc
 
             while tourney.status != TournamentStatus.COMPLETED.value:
                 pending = (

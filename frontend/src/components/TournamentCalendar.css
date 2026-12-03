@@ -339,6 +339,11 @@
   color: var(--text-muted);
 }
 
+.status-past {
+  background: rgba(234, 179, 8, 0.12);
+  color: #facc15;
+}
+
 @keyframes pulse-border {
   0% { box-shadow: 0 0 0 0 var(--accent-glow); }
   70% { box-shadow: 0 0 0 6px transparent; }

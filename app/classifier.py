@@ -50,6 +50,32 @@ ROLE_ARCHETYPES: dict[str, dict[str, tuple[float, float]]] = {
     },
 }
 
+# Directional features describe a role preference, not a peak value. Skills that
+# help in a role use a floor so exceeding the archetype target never hurts fit;
+# lower-is-better role signals use a ceiling.
+ROLE_FEATURE_DIRECTIONS: dict[str, dict[str, str]] = {
+    "awper": {
+        "Sniping": "min", "Entrying": "max", "Opening": "min",
+        "Clutching": "min", "Firepower": "min", "Impact": "min",
+        "Trading": "min", "Utility": "min",
+    },
+    "support": {
+        "Utility": "min", "Trading": "min", "Opening": "max",
+        "Entrying": "max", "Firepower": "min", "Impact": "min",
+        "Clutching": "min", "Sniping": "max",
+    },
+    "entry": {
+        "Entrying": "min", "Opening": "min", "Firepower": "min",
+        "Impact": "min", "Sniping": "max", "Trading": "min",
+        "Clutching": "min", "Utility": "min",
+    },
+    "lurker": {
+        "Clutching": "min", "Trading": "min", "Entrying": "max",
+        "Opening": "max", "Sniping": "max", "Firepower": "min",
+        "Impact": "min", "Utility": "min",
+    },
+}
+
 FEATURE_COLS = [
     "Sniping", "Entrying", "Opening", "Clutching",
     "Firepower", "Impact", "Trading", "Utility",
@@ -79,12 +105,23 @@ def _percentile_rank(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _weighted_distance(player_pct: pd.Series, archetype: dict[str, tuple[float, float]]) -> float:
+def _weighted_distance(
+    player_pct: pd.Series,
+    archetype: dict[str, tuple[float, float]],
+    role: str | None = None,
+) -> float:
     sq_sum = 0.0
+    directions = ROLE_FEATURE_DIRECTIONS.get(role or "", {})
     for feat, (target, weight) in archetype.items():
         val = player_pct.get(feat)
         if pd.notna(val):
-            sq_sum += weight * (val - target) ** 2
+            direction = directions.get(feat)
+            difference = (
+                max(0.0, target - val) if direction == "min"
+                else max(0.0, val - target) if direction == "max"
+                else val - target
+            )
+            sq_sum += weight * difference ** 2
     return float(np.sqrt(sq_sum))
 
 
@@ -166,13 +203,12 @@ def load_and_classify(csv_path: str = "hltv_team_player_stats_2026.csv") -> pd.D
 
 def role_distances(row_pct: pd.Series) -> dict[str, float]:
     distances = {
-        role: _weighted_distance(row_pct, archetype)
+        role: _weighted_distance(row_pct, archetype, role)
         for role, archetype in ROLE_ARCHETYPES.items()
     }
 
     if (
         row_pct.get("Utility", 0) >= 60
-        and row_pct.get("Firepower", 100) <= 45
         and row_pct.get("Opening", 100) <= 40
         and row_pct.get("Entrying", 100) <= 50
         and row_pct.get("Trading", 0) >= 25

@@ -7,6 +7,7 @@ from app.classifier import (
     FEATURE_COLS,
     RAW_VALUE_FEATURES,
     ROLE_ARCHETYPES,
+    ROLE_FEATURE_DIRECTIONS,
     _parse_numeric,
     _percentile_rank,
     role_distances,
@@ -110,7 +111,11 @@ class RolePlanner:
                     continue
                 current = _number(getattr(player, stat.lower()), 50.0)
                 current_pct = _number(row_pct.get(stat), 0.0)
-                target_value = min(100.0, self._target_value(stat, target_pct))
+                direction = ROLE_FEATURE_DIRECTIONS.get(role, {}).get(stat)
+                target_value = (
+                    current if direction == "max"
+                    else min(100.0, self._target_value(stat, target_pct))
+                )
                 deficit = max(0.0, target_value - current)
                 planned_stats[stat.lower()] = max(current, target_value)
 
@@ -125,7 +130,11 @@ class RolePlanner:
                     clicks=math.ceil(deficit - 1e-9),
                     weight=weight,
                     # How much of the missing archetype fit this stat represents.
-                    priority=round(weight * max(0.0, target_pct - current_pct), 2),
+                    priority=round(
+                        weight * max(0.0, target_pct - current_pct)
+                        if direction != "max" else 0.0,
+                        2,
+                    ),
                 ))
 
             gaps.sort(key=lambda gap: gap.priority, reverse=True)

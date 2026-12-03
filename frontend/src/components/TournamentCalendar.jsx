@@ -75,6 +75,15 @@ function TournamentCalendar({
   const [statsAwardFilter, setStatsAwardFilter] = useState('all')
   const circuitStripRef = useRef(null)
 
+  const isPastEvent = (event) => {
+    const currentYear = Number(calendarData?.current_year)
+    const currentMonth = Number(calendarData?.current_month)
+    if (!event || !currentYear || !currentMonth) return false
+    return Number(event.year) < currentYear || (
+      Number(event.year) === currentYear && Number(event.month) < currentMonth
+    )
+  }
+
   const handleSelectEvent = async (event) => {
     const tournamentId = String(event.id)
     const currentTournament = calendarData?.active_tournament
@@ -93,7 +102,7 @@ function TournamentCalendar({
       return
     }
 
-    if (event.status !== 'completed' && event.status !== 'active') return
+    if (event.status !== 'completed' && event.status !== 'active' && !isPastEvent(event)) return
 
     setSelectedEventId(tournamentId)
     onActiveTournamentChange?.(event.name)
@@ -104,7 +113,7 @@ function TournamentCalendar({
       if (!detailRes.ok) throw new Error(`Event details returned HTTP ${detailRes.status}`)
       const detail = await detailRes.json()
       setHistoryTournament(detail)
-      if (detail.status === 'completed') {
+      if (detail.status === 'completed' || isPastEvent(detail)) {
         const statsRes = await fetch(`/tournaments/${tournamentId}/stats`)
         if (!statsRes.ok) throw new Error(`Event statistics returned HTTP ${statsRes.status}`)
         setTournamentStats(await statsRes.json())
@@ -379,6 +388,9 @@ function TournamentCalendar({
       ? null
       : calendarData?.active_tournament
   const isCompletedEvent = activeTournament?.status === 'completed'
+  const isPastScheduledEvent = Boolean(
+    activeTournament && activeTournament.status !== 'completed' && isPastEvent(activeTournament)
+  )
   const userTeamId = selectedTeam?.id
   const isPreTournament = Boolean(
     !selectedEventId
@@ -386,8 +398,10 @@ function TournamentCalendar({
       && activeTournament?.id === calendarData?.active_tournament_id
   )
   const isSpectatorView = Boolean(
-    activeTournament && !isPreTournament && !activeTournament.participants?.some(
-      (participant) => participant.team_id === userTeamId
+    activeTournament && !isPreTournament && (
+      isPastScheduledEvent || !activeTournament.participants?.some(
+        (participant) => participant.team_id === userTeamId
+      )
     )
   )
   const leaderboardPlayers = tournamentStats?.player_stats || []
@@ -563,7 +577,8 @@ function TournamentCalendar({
             const isSelected = selectedEventId
               ? Number(selectedEventId) === tourney.id
               : isCurrentEvent
-            const canOpen = tourney.status === 'completed' || tourney.status === 'active'
+            const isPastScheduledEvent = tourney.status !== 'completed' && isPastEvent(tourney)
+            const canOpen = tourney.status === 'completed' || tourney.status === 'active' || isPastScheduledEvent
             const tierClass =
               tourney.tier === 'Major'
                 ? 'tier-major'
@@ -597,8 +612,8 @@ function TournamentCalendar({
                 <span className="circuit-card-name">{tourney.name}</span>
                 <span className="circuit-card-bottom">
                   <span className="circuit-card-prize">${tourney.prize_pool.toLocaleString()}</span>
-                  <span className={`circuit-card-status status-${tourney.status}`}>
-                    {tourney.status}
+                  <span className={`circuit-card-status ${isPastScheduledEvent ? 'status-past' : `status-${tourney.status}`}`}>
+                    {isPastScheduledEvent ? 'Past' : tourney.status}
                   </span>
                 </span>
               </button>
@@ -618,6 +633,10 @@ function TournamentCalendar({
             <div className="archive-viewing-banner">
               {isPreTournament
                 ? 'Transfer window open · Make changes before starting the tournament'
+                : isPastScheduledEvent
+                ? activeTournament.matches?.some((match) => match.status === 'completed')
+                  ? `Past event · ${activeTournament.year}`
+                  : `Past event · No saved results · ${activeTournament.year}`
                 : isCompletedEvent
                 ? `Archived event · ${activeTournament.year}`
                 : `Spectating · Your team isn't participating in this event`}
@@ -1168,8 +1187,12 @@ function TournamentCalendar({
                 <div className="loading-state" style={{ padding: '3rem', textAlign: 'center' }}>Loading event statistics...</div>
               ) : historyError ? (
                 <div className="empty-state">{historyError}</div>
-              ) : !tournamentStats ? (
-                <div className="empty-state">No stats available yet. Play some matches first!</div>
+              ) : !tournamentStats || !tournamentStats.player_stats?.length ? (
+                <div className="empty-state">
+                  {isPastScheduledEvent
+                    ? 'This event has no saved match results.'
+                    : 'No stats available yet. Play some matches first!'}
+                </div>
               ) : (
                 <>
                   {/* MVP & EVP Awards Row */}
@@ -1214,7 +1237,13 @@ function TournamentCalendar({
                   <div className="stats-leaderboard-section">
                     <div className="stats-section-header">
                       <h4>📈 Event Player Leaderboard</h4>
-                      <span className="stats-note">{tournamentStats.is_completed ? '✅ Final' : '⏳ In Progress'}</span>
+                      <span className="stats-note">
+                        {tournamentStats.is_completed
+                          ? '✅ Final'
+                          : isPastScheduledEvent
+                            ? '📁 Past event'
+                            : '⏳ In Progress'}
+                      </span>
                     </div>
                     <div className="stats-leaderboard-controls">
                       <label>

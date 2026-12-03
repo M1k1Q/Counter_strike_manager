@@ -72,6 +72,189 @@ tbody tr:hover { background: color-mix(in srgb,var(--accent) 5%,var(--bg-card));
 @media (max-width:420px) { .home-stats { grid-template-columns: 1fr; } .home-stats div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; } .home-stats span { margin: 0; } .auth-header { padding: 1.5rem 1.25rem .75rem; } .auth-card-shadcn .shadcn-card-content { padding: 1rem 1.25rem; } }
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
+/* Shared surface and control polish. Event themes continue to supply the accent. */
+:root {
+  --surface-raised: color-mix(in srgb, var(--bg-card) 88%, white 12%);
+  --surface-inset: color-mix(in srgb, var(--bg-secondary) 84%, black 16%);
+  --border-strong: color-mix(in srgb, var(--event-border) 68%, white 8%);
+}
+
+.team-card,
+.team-card-small,
+.home-card,
+.table-wrapper,
+.shadcn-card {
+  border-color: var(--border-strong);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .2), inset 0 1px rgba(255, 255, 255, .035);
+}
+
+.team-card,
+.shadcn-card {
+  background: linear-gradient(150deg, var(--surface-raised), var(--bg-secondary) 78%);
+}
+
+.team-card {
+  position: relative;
+  transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease;
+}
+
+.team-card::before,
+.shadcn-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 12% auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: .65;
+  pointer-events: none;
+}
+
+.team-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--event-border);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, .28), 0 0 28px var(--event-glow-tertiary);
+}
+
+.team-header {
+  background: linear-gradient(110deg, var(--event-glow-primary), transparent 72%);
+}
+
+.team-info h3,
+.page-heading h1,
+.modal-header h2 {
+  letter-spacing: -.045em;
+}
+
+.team-rank,
+.team-value .label {
+  letter-spacing: .1em;
+}
+
+.modal-overlay {
+  background: rgba(3, 6, 12, .76);
+  backdrop-filter: blur(12px) saturate(125%);
+}
+
+.modal-card {
+  position: relative;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--bg-card) 92%, var(--accent) 8%), var(--bg-secondary) 72%);
+  border-color: var(--event-border);
+  border-radius: 20px;
+  box-shadow: 0 34px 100px rgba(0, 0, 0, .62), 0 0 48px var(--event-glow-tertiary);
+}
+
+.modal-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 4%, var(--accent), transparent 96%);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.modal-header {
+  background: linear-gradient(110deg, var(--event-glow-primary), rgba(10, 14, 23, .52) 68%);
+  border-bottom-color: var(--border-strong);
+}
+
+.modal-details-grid div,
+.modal-stats-section,
+.modal-negotiation-details,
+.offer-section {
+  background: color-mix(in srgb, var(--surface-inset) 82%, transparent);
+  border-color: var(--border-strong);
+}
+
+.modal-details-grid div {
+  transition: border-color .18s ease, background .18s ease, transform .18s ease;
+}
+
+.modal-details-grid div:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent-glow) 45%, var(--surface-inset));
+}
+
+.modal-role-options {
+  padding: 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, .12);
+}
+
+.btn-primary,
+.btn-secondary,
+.offer-preset-btn,
+.modal-close,
+.manage-subtab,
+.formation-igl-toggle {
+  transition: transform .16s ease, box-shadow .2s ease, border-color .2s ease, background-color .2s ease, color .2s ease;
+}
+
+.btn-primary {
+  min-height: 44px;
+  border: 1px solid color-mix(in srgb, var(--accent) 72%, white 10%);
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  color: #10131a;
+  font-weight: 750;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--accent-glow) 72%, transparent);
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--accent-glow) 85%, transparent);
+}
+
+.btn-secondary {
+  min-height: 42px;
+  border-color: var(--border-strong);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .035));
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--event-border);
+  background: color-mix(in srgb, var(--accent-glow) 62%, var(--bg-card));
+  color: var(--accent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .18);
+}
+
+.offer-preset-btn,
+.modal-close {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, .045);
+}
+
+.offer-preset-btn:hover,
+.modal-close:hover {
+  border-color: var(--event-border);
+  background: var(--accent-glow);
+  color: var(--accent);
+}
+
+.offer-preset-btn.active {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.roster-table thead th {
+  color: color-mix(in srgb, var(--text-secondary) 82%, var(--accent));
+  border-bottom-color: var(--border-strong);
+}
+
+.roster-table tbody tr:hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+@media (max-width: 640px) {
+  .modal-card { border-radius: 17px; }
+  .modal-role-options { padding: .75rem; }
+}
+
 /* Captaincy is independent of the tactical playing role. */
 .formation-igl-hint { color: var(--text-secondary); font-size: .8rem; line-height: 1.6; margin: 0 0 1.2rem; }
 .formation-igl-toggle { width: calc(100% - 1rem); margin: .65rem .5rem .35rem; padding: .55rem .35rem; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font: inherit; font-size: .72rem; cursor: pointer; }
