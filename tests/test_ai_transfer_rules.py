@@ -464,6 +464,28 @@ def test_ai_trade_replaces_selling_team_player_with_role_matched_free_agent(db):
     assert history.source_team_id == seller.id
 
 
+def test_ai_teams_can_swap_role_matched_players_when_there_are_no_free_agents(db):
+    manager_team = models.Team(name="Manager", ranking=1, budget=1_000_000)
+    buyer = models.Team(name="Lower Tier Buyer", ranking=30, budget=1_000_000)
+    seller = models.Team(name="AI Seller", ranking=20, budget=0)
+    db.add_all([manager_team, buyer, seller])
+    db.flush()
+    db.add(models.Manager(name="Manager", team_id=manager_team.id, budget=1_000_000))
+    buyer_roster = [make_player(f"Buyer Player {index}", buyer.id, 77 + index, "entry") for index in range(5)]
+    seller_roster = [make_player(f"Seller Player {index}", seller.id, 70 + index, "entry") for index in range(4)]
+    incoming = make_player("Seller Star", seller.id, 87, "entry")
+    db.add_all([*buyer_roster, *seller_roster, incoming])
+    db.commit()
+
+    moved = run_ai_transfer_window(db, 2026)
+
+    assert moved == 1
+    assert incoming.team_id == buyer.id
+    assert len(db.query(models.Player).filter_by(team_id=buyer.id).all()) == 5
+    assert len(db.query(models.Player).filter_by(team_id=seller.id).all()) == 5
+    assert db.query(models.AITransferHistory).count() == 2
+
+
 def test_midseason_window_is_idempotent_and_never_touches_manager_roster(db):
     manager_team = models.Team(name="Manager", ranking=20, budget=1_000_000)
     ai_team = models.Team(name="AI", ranking=30, budget=2_000_000)

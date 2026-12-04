@@ -23,6 +23,7 @@ class PlannedAITransfer:
     reason: str
     score: float
     replacement_player_id: int | None = None
+    swap_player_id: int | None = None
 
 
 def _effective_rating(player: models.Player) -> int:
@@ -60,9 +61,6 @@ def _score_ai_candidate(team: models.Team, candidate: models.Player, roster: lis
     release_target = _choose_release_target(roster, candidate)
     if len(roster) >= MAX_AI_ROSTER_SIZE and release_target is None:
         return None
-    if candidate.price > (team.budget or 0):
-        return None
-
     candidate_rating = _effective_rating(candidate)
     incumbent_rating = _effective_rating(release_target) if release_target else 0
     rating_delta = candidate_rating - incumbent_rating
@@ -133,7 +131,16 @@ def _plan_ai_moves(db: Session, year: int, manager_team_id: int | None) -> list[
             if scored is not None:
                 score, reason = scored
                 replacement = None
+                swap_player = None
                 source_team = teams_by_id.get(candidate.team_id) if candidate.team_id is not None else None
+                buying_outgoing = _choose_release_target(roster, candidate) if len(roster) >= MAX_AI_ROSTER_SIZE else None
+                transfer_fee = (
+                    max(0, candidate.price - buying_outgoing.price)
+                    if source_team and buying_outgoing
+                    else candidate.price
+                )
+                if transfer_fee > (team.budget or 0):
+                    continue
                 if source_team:
                     if source_team.id in locked_team_ids or source_team.id in used_team_ids:
                         continue
@@ -146,17 +153,27 @@ def _plan_ai_moves(db: Session, year: int, manager_team_id: int | None) -> list[
                         and _effective_rating(player) >= _effective_rating(candidate) - 10
                         and player.price <= (source_team.budget or 0) + sale_fee
                     ]
-                    if not replacement_options:
-                        continue
-                    replacement = max(
-                        replacement_options,
-                        key=lambda player: (_effective_rating(player), _prospect_score(player), -player.id),
-                    )
+                    if replacement_options:
+                        replacement = max(
+                            replacement_options,
+                            key=lambda player: (_effective_rating(player), _prospect_score(player), -player.id),
+                        )
+                    else:
+                        # With no free agents, a one-for-one role-matched swap
+                        # lets both AI teams keep a full five-player roster.
+                        possible_swap = _choose_release_target(roster, candidate)
+                        if (
+                            possible_swap is None
+                            or transfer_role_group(possible_swap) != transfer_role_group(candidate)
+                            or _effective_rating(possible_swap) < _effective_rating(candidate) - 10
+                        ):
+                            continue
+                        swap_player = possible_swap
                     reason = "AI team upgrade"
-                options.append((score, candidate, reason, replacement))
+                options.append((score, candidate, reason, replacement, swap_player))
         if not options:
             continue
-        score, candidate, reason, replacement = max(
+        score, candidate, reason, replacement, swap_player = max(
             options,
             key=lambda option: (option[0], _effective_rating(option[1]), -option[1].id),
         )
@@ -165,12 +182,16 @@ def _plan_ai_moves(db: Session, year: int, manager_team_id: int | None) -> list[
         plans.append(PlannedAITransfer(
             candidate.id, candidate.team_id, team.id, reason, score,
             replacement.id if replacement else None,
+            swap_player.id if swap_player else None,
         ))
         used_player_ids.add(candidate.id)
         used_team_ids.add(team.id)
         if candidate.team_id is not None:
             used_team_ids.add(candidate.team_id)
-            used_player_ids.add(replacement.id)
+            if replacement:
+                used_player_ids.add(replacement.id)
+            if swap_player:
+                used_player_ids.add(swap_player.id)
         if len(plans) >= MAX_WINDOW_MOVES:
             break
     return plans
@@ -179,7 +200,7 @@ def _plan_ai_moves(db: Session, year: int, manager_team_id: int | None) -> list[
 def _apply_ai_move(db: Session, plan: PlannedAITransfer, year: int) -> bool:
     player = db.query(models.Player).filter(models.Player.id == plan.player_id).first()
     team = db.query(models.Team).filter(models.Team.id == plan.target_team_id).first()
-    if not player or not team or player.team_id != plan.source_team_id or player.price > (team.budget or 0):
+    if not player or not team or player.team_id != plan.source_team_id:
         return False
     source_team = db.query(models.Team).filter(models.Team.id == plan.source_team_id).first() if plan.source_team_id else None
     if transfer_lock_name(db, team.id, source_team.id if source_team else None):
@@ -188,19 +209,38 @@ def _apply_ai_move(db: Session, plan: PlannedAITransfer, year: int) -> bool:
     release_target = _choose_release_target(roster, player) if len(roster) >= MAX_AI_ROSTER_SIZE else None
     if len(roster) >= MAX_AI_ROSTER_SIZE and release_target is None:
         return False
+    swap_player = None
+    transfer_fee = player.price
+    if release_target:
+        transfer_fee = max(0, player.price - release_target.price) if source_team else player.price
+    if transfer_fee > (team.budget or 0):
+        return False
     replacement = None
     if source_team:
-        replacement = db.query(models.Player).filter(models.Player.id == plan.replacement_player_id).first()
         source_roster = db.query(models.Player).filter(models.Player.team_id == source_team.id).all()
-        if (
-            replacement is None
-            or replacement.team_id is not None
-            or len(source_roster) < MAX_AI_ROSTER_SIZE
-            or transfer_role_group(replacement) != transfer_role_group(player)
-            or _effective_rating(replacement) < _effective_rating(player) - 10
-            or replacement.price > (source_team.budget or 0) + player.price
-        ):
+        if len(source_roster) < MAX_AI_ROSTER_SIZE:
             return False
+        if plan.replacement_player_id:
+            replacement = db.query(models.Player).filter(models.Player.id == plan.replacement_player_id).first()
+            if (
+                replacement is None
+                or replacement.team_id is not None
+                or transfer_role_group(replacement) != transfer_role_group(player)
+                or _effective_rating(replacement) < _effective_rating(player) - 10
+                or replacement.price > (source_team.budget or 0) + player.price
+            ):
+                return False
+        else:
+            swap_player = db.query(models.Player).filter(models.Player.id == plan.swap_player_id).first()
+            if (
+                swap_player is None
+                or swap_player.team_id != team.id
+                or release_target is None
+                or release_target.id != swap_player.id
+                or transfer_role_group(swap_player) != transfer_role_group(player)
+                or _effective_rating(swap_player) < _effective_rating(player) - 10
+            ):
+                return False
     if release_target:
         was_igl = release_target.is_igl
         release_target.team_id = None
@@ -209,7 +249,7 @@ def _apply_ai_move(db: Session, plan: PlannedAITransfer, year: int) -> bool:
         if was_igl and not any(member.is_igl for member in roster if member.id != release_target.id) and not player.is_igl:
             captain = max([member for member in roster if member.id != release_target.id] + [player], key=lambda member: (member.igl_score or 0, _effective_rating(member)))
             captain.is_igl = True
-    team.budget -= player.price
+    team.budget -= transfer_fee
     if source_team and replacement:
         source_team.budget += player.price - replacement.price
         replacement.team_id = source_team.id
@@ -217,6 +257,13 @@ def _apply_ai_move(db: Session, plan: PlannedAITransfer, year: int) -> bool:
         replacement.is_transfer_listed = False
         if player.is_igl and not any(member.is_igl for member in source_roster if member.id != player.id):
             replacement.is_igl = True
+    elif source_team and swap_player:
+        swap_player.team_id = source_team.id
+        swap_player.is_active_roster = False
+        swap_player.is_transfer_listed = False
+        source_team.budget += transfer_fee
+        if player.is_igl and not any(member.is_igl for member in source_roster if member.id != player.id):
+            swap_player.is_igl = True
     player.team_id = team.id
     player.is_active_roster = False
     player.is_transfer_listed = False
@@ -227,6 +274,14 @@ def _apply_ai_move(db: Session, plan: PlannedAITransfer, year: int) -> bool:
         target_team_id=team.id,
         reason=plan.reason,
     ))
+    if swap_player:
+        db.add(models.AITransferHistory(
+            year=year,
+            player_id=swap_player.id,
+            source_team_id=team.id,
+            target_team_id=source_team.id,
+            reason="AI squad swap",
+        ))
     return True
 
 
