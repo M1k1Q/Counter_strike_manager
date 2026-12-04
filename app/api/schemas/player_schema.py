@@ -97,6 +97,7 @@ class RoleOption(BaseModel):
     fit: float
     projected_rating: int
     rating_delta: int
+    role_fit_delta: int
     trained_rating: int
     capped_by_potential: bool = False
     total_clicks: int

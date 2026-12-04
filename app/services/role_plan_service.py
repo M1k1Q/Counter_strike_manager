@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from app.domain.player_roles import base_role
 from app.classifier import (
     FEATURE_COLS,
     RAW_VALUE_FEATURES,
@@ -94,6 +95,16 @@ class RolePlanner:
         distances = role_distances(row_pct)
         similarities = role_similarities(distances)
         current_rating = int(player.Rating or 70)
+        # The persisted OVR belongs to the player's selected role, or their
+        # natural role when no assignment exists. Compare role previews against
+        # that same baseline so natural-role players do not show a false delta.
+        current_role = (
+            (
+                base_role(player.selected_role) or base_role(player.role) or ""
+            ).strip().lower()
+        )
+        baseline_rating = rating_for_role(player, current_role, team_rank, max_rank)
+        baseline_rating = min(99, max(70, int(player.potential or 99)), baseline_rating)
 
         options = []
         for role, archetype in ROLE_ARCHETYPES.items():
@@ -156,6 +167,9 @@ class RolePlanner:
                 "fit": similarities[role],
                 "projected_rating": projected,
                 "rating_delta": projected - current_rating,
+                "role_fit_delta": (
+                    0 if role == current_role else projected - baseline_rating
+                ),
                 "trained_rating": trained,
                 "capped_by_potential": projected < raw_projected,
                 "total_clicks": sum(gap.clicks for gap in gaps),

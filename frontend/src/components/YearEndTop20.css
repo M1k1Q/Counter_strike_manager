@@ -223,6 +223,35 @@
   text-transform: capitalize;
 }
 
+.year-player-poster-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -0.55rem;
+}
+
+.year-player-poster-source {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  z-index: -1;
+  width: min(760px, calc(100vw - 2rem));
+  height: 540px;
+  overflow: hidden;
+  padding: 1.5rem;
+  color: #f8fafc;
+  background: linear-gradient(135deg, #2b2530, #182235 55%, #0b111e);
+  font-family: system-ui, sans-serif;
+}
+
+.year-player-poster-kicker,
+.year-player-poster-name,
+.year-player-poster-team,
+.year-player-poster-stats {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .year-player-stat-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,4 +1,5 @@
 from datetime import datetime
+from dataclasses import dataclass
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -8,6 +9,237 @@ from app.domain.player_roles import playing_role
 
 MAX_AI_ROSTER_SIZE = 5
 ACTIVE_TOURNAMENT_STATUS = "active"
+MAX_WINDOW_MOVES = 6
+PROSPECT_MAX_AGE = 21
+LOWER_TIER_RANK = 17
+ELITE_TEAM_RANK = 10
+
+
+@dataclass(frozen=True)
+class PlannedAITransfer:
+    player_id: int
+    source_team_id: int | None
+    target_team_id: int
+    reason: str
+    score: float
+    replacement_player_id: int | None = None
+
+
+def _effective_rating(player: models.Player) -> int:
+    return int(player.Rating or round((player.overall_rating or 1.0) * 70))
+
+
+def _prospect_score(player: models.Player) -> float:
+    age = player.age if player.age is not None else 20
+    potential = max(_effective_rating(player), int(player.potential or _effective_rating(player)))
+    return (potential - _effective_rating(player)) * 0.45 + max(0, PROSPECT_MAX_AGE - age) * 1.5
+
+
+def _candidate_role_fits(roster: list[models.Player], candidate: models.Player) -> bool:
+    group = transfer_role_group(candidate)
+    if group is None:
+        return False
+    return any(transfer_role_group(player) == group for player in roster)
+
+
+def _choose_release_target(roster: list[models.Player], candidate: models.Player) -> models.Player | None:
+    compatible = [player for player in roster if transfer_role_group(player) == transfer_role_group(candidate)]
+    if not compatible:
+        return None
+    weakest = min(compatible, key=lambda player: (_effective_rating(player), player.id))
+    # A prospect may fill a spare roster slot, but cannot displace a materially
+    # stronger player merely because of age or potential.
+    if _effective_rating(candidate) < _effective_rating(weakest) - 5:
+        return None
+    return weakest
+
+
+def _score_ai_candidate(team: models.Team, candidate: models.Player, roster: list[models.Player]) -> tuple[float, str] | None:
+    if not _candidate_role_fits(roster, candidate):
+        return None
+    release_target = _choose_release_target(roster, candidate)
+    if len(roster) >= MAX_AI_ROSTER_SIZE and release_target is None:
+        return None
+    if candidate.price > (team.budget or 0):
+        return None
+
+    candidate_rating = _effective_rating(candidate)
+    incumbent_rating = _effective_rating(release_target) if release_target else 0
+    rating_delta = candidate_rating - incumbent_rating
+    rank = team.ranking or 99
+    prospect_bonus = _prospect_score(candidate) if rank > LOWER_TIER_RANK else _prospect_score(candidate) * 0.15
+
+    # Elite teams need an immediate upgrade; youth alone cannot justify a
+    # downgrade of an established starter.
+    if rank <= ELITE_TEAM_RANK and release_target and rating_delta < 3:
+        return None
+    if release_target and rating_delta < 0 and rank <= LOWER_TIER_RANK:
+        return None
+
+    score = rating_delta * (1.4 if rank <= ELITE_TEAM_RANK else 1.0) + prospect_bonus
+    if release_target is None:
+        score += 8.0  # spare fifth slot / development signing
+    reason = "young prospect signing" if candidate.age is not None and candidate.age <= PROSPECT_MAX_AGE and prospect_bonus >= 2 else "role upgrade"
+    return score, reason
+
+
+def _plan_ai_moves(db: Session, year: int, manager_team_id: int | None) -> list[PlannedAITransfer]:
+    locked_team_ids = active_tournament_team_ids(db)
+    teams = db.query(models.Team).filter(
+        models.Team.id != manager_team_id if manager_team_id is not None else True
+    ).order_by(models.Team.ranking.desc()).all()
+    rosters = {
+        team.id: db.query(models.Player).filter(models.Player.team_id == team.id).all()
+        for team in teams
+    }
+    free_agents = db.query(models.Player).filter(models.Player.team_id.is_(None)).all()
+    teams_by_id = {team.id: team for team in teams}
+    rostered_candidates = [
+        player
+        for team in teams
+        if team.id not in locked_team_ids
+        for player in rosters[team.id]
+    ]
+    plans: list[PlannedAITransfer] = []
+    used_player_ids: set[int] = set()
+    used_team_ids: set[int] = set()
+
+    # Lower-ranked teams get first access to prospects, and make fewer moves
+    # when their finances are limited.
+    teams.sort(key=lambda team: (-(team.ranking or 99), team.id))
+    for team in teams:
+        if team.id in locked_team_ids or team.id in used_team_ids:
+            continue
+        roster = rosters[team.id]
+        if not roster:
+            continue
+        candidates = [
+            player for player in [*free_agents, *rostered_candidates]
+            if player.id not in used_player_ids
+            and player.team_id != team.id
+            and player.team_id != manager_team_id
+            and (player.team_id is None or player.team_id not in used_team_ids)
+        ]
+        candidates.sort(
+            key=lambda player: (
+                _effective_rating(player) + (_prospect_score(player) if (team.ranking or 99) > LOWER_TIER_RANK else 0),
+                -player.id,
+            ),
+            reverse=True,
+        )
+        options = []
+        for candidate in candidates:
+            scored = _score_ai_candidate(team, candidate, roster)
+            if scored is not None:
+                score, reason = scored
+                replacement = None
+                source_team = teams_by_id.get(candidate.team_id) if candidate.team_id is not None else None
+                if source_team:
+                    if source_team.id in locked_team_ids or source_team.id in used_team_ids:
+                        continue
+                    sale_fee = candidate.price
+                    replacement_options = [
+                        player for player in free_agents
+                        if player.id not in used_player_ids
+                        and player.id != candidate.id
+                        and transfer_role_group(player) == transfer_role_group(candidate)
+                        and _effective_rating(player) >= _effective_rating(candidate) - 10
+                        and player.price <= (source_team.budget or 0) + sale_fee
+                    ]
+                    if not replacement_options:
+                        continue
+                    replacement = max(
+                        replacement_options,
+                        key=lambda player: (_effective_rating(player), _prospect_score(player), -player.id),
+                    )
+                    reason = "AI team upgrade"
+                options.append((score, candidate, reason, replacement))
+        if not options:
+            continue
+        score, candidate, reason, replacement = max(
+            options,
+            key=lambda option: (option[0], _effective_rating(option[1]), -option[1].id),
+        )
+        if score < 8:
+            continue
+        plans.append(PlannedAITransfer(
+            candidate.id, candidate.team_id, team.id, reason, score,
+            replacement.id if replacement else None,
+        ))
+        used_player_ids.add(candidate.id)
+        used_team_ids.add(team.id)
+        if candidate.team_id is not None:
+            used_team_ids.add(candidate.team_id)
+            used_player_ids.add(replacement.id)
+        if len(plans) >= MAX_WINDOW_MOVES:
+            break
+    return plans
+
+
+def _apply_ai_move(db: Session, plan: PlannedAITransfer, year: int) -> bool:
+    player = db.query(models.Player).filter(models.Player.id == plan.player_id).first()
+    team = db.query(models.Team).filter(models.Team.id == plan.target_team_id).first()
+    if not player or not team or player.team_id != plan.source_team_id or player.price > (team.budget or 0):
+        return False
+    source_team = db.query(models.Team).filter(models.Team.id == plan.source_team_id).first() if plan.source_team_id else None
+    if transfer_lock_name(db, team.id, source_team.id if source_team else None):
+        return False
+    roster = db.query(models.Player).filter(models.Player.team_id == team.id).all()
+    release_target = _choose_release_target(roster, player) if len(roster) >= MAX_AI_ROSTER_SIZE else None
+    if len(roster) >= MAX_AI_ROSTER_SIZE and release_target is None:
+        return False
+    replacement = None
+    if source_team:
+        replacement = db.query(models.Player).filter(models.Player.id == plan.replacement_player_id).first()
+        source_roster = db.query(models.Player).filter(models.Player.team_id == source_team.id).all()
+        if (
+            replacement is None
+            or replacement.team_id is not None
+            or len(source_roster) < MAX_AI_ROSTER_SIZE
+            or transfer_role_group(replacement) != transfer_role_group(player)
+            or _effective_rating(replacement) < _effective_rating(player) - 10
+            or replacement.price > (source_team.budget or 0) + player.price
+        ):
+            return False
+    if release_target:
+        was_igl = release_target.is_igl
+        release_target.team_id = None
+        release_target.is_active_roster = False
+        release_target.is_igl = False
+        if was_igl and not any(member.is_igl for member in roster if member.id != release_target.id) and not player.is_igl:
+            captain = max([member for member in roster if member.id != release_target.id] + [player], key=lambda member: (member.igl_score or 0, _effective_rating(member)))
+            captain.is_igl = True
+    team.budget -= player.price
+    if source_team and replacement:
+        source_team.budget += player.price - replacement.price
+        replacement.team_id = source_team.id
+        replacement.is_active_roster = False
+        replacement.is_transfer_listed = False
+        if player.is_igl and not any(member.is_igl for member in source_roster if member.id != player.id):
+            replacement.is_igl = True
+    player.team_id = team.id
+    player.is_active_roster = False
+    player.is_transfer_listed = False
+    db.add(models.AITransferHistory(
+        year=year,
+        player_id=player.id,
+        source_team_id=source_team.id if source_team else None,
+        target_team_id=team.id,
+        reason=plan.reason,
+    ))
+    return True
+
+
+def run_ai_transfer_window(db: Session, year: int) -> int:
+    """Run one bounded AI prospect/upgrades market for a season."""
+    if db.query(models.AITransferWindow).filter_by(year=year).first():
+        return 0
+    manager = db.query(models.Manager).first()
+    plans = _plan_ai_moves(db, year, manager.team_id if manager else None)
+    moved = sum(1 for plan in plans if _apply_ai_move(db, plan, year))
+    db.add(models.AITransferWindow(year=year))
+    db.commit()
+    return moved
 
 
 def active_tournament_team_ids(db: Session) -> set[int]:

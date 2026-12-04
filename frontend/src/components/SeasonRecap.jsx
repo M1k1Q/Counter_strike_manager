@@ -72,16 +72,17 @@ export default function SeasonRecap({ season, onClose }) {
               <p>{players.length} standouts. One unforgettable season.</p>
               <button type="button" className="btn-primary" onClick={onClose}>Continue to next season →</button>
               <button type="button" className="recap-text-button" onClick={() => { setIndex(-1); setPaused(false) }}>Replay countdown</button>
-            </div> : player ? <div key={player.player_id} className={`recap-player ${player.rank <= 3 ? 'recap-podium' : ''}`}>
+            </div> : player ? <article key={player.player_id} className={`recap-player-card ${player.rank <= 3 ? 'recap-podium' : ''}`}>
               <span className="recap-rank-ghost" aria-hidden="true">{String(player.rank).padStart(2, '0')}</span>
+              <div className="recap-card-topline"><span>CS MANAGER · {season.year}</span><span>YEAR-END TOP 20</span></div>
               <div className="recap-player-hero">
-              <div className="recap-portrait"><PlayerAvatar player={player} size={240} eager /></div>
-              <div className="recap-player-heading">
-              <span className="recap-kicker">{player.rank === 1 ? 'PLAYER OF THE YEAR' : player.rank <= 3 ? 'THE ELITE' : 'THE SEASON’S STANDOUTS'}</span>
-              <div className="recap-rank">#{player.rank}<span> / {season.year}</span></div>
-              <h3>{player.player_name}</h3>
-              <p className="recap-team">{player.team_name} <span> / {player.role || 'Player'}</span></p>
-              </div>
+                <div className="recap-portrait"><PlayerAvatar player={player} size={240} eager /></div>
+                <div className="recap-player-heading">
+                  <span className="recap-kicker">{player.rank === 1 ? 'PLAYER OF THE YEAR' : player.rank <= 3 ? 'THE ELITE' : 'SEASON STANDOUT'}</span>
+                  <div className="recap-rank">#{player.rank}<span> / {season.year}</span></div>
+                  <h3>{player.player_name}</h3>
+                  <p className="recap-team">{player.team_name} <span> / {player.role || 'Player'}</span></p>
+                </div>
               </div>
               <div className="recap-stat-strip">
                 <div><strong>{Number(player.rating).toFixed(2)}</strong><small>SEASON RATING</small></div>
@@ -114,8 +115,9 @@ export default function SeasonRecap({ season, onClose }) {
                   </table>
                 </div>
               </section>
+              <div className="recap-card-footer"><span>{player.mvp_count || 0} MVP · {player.evp_count || 0} EVP</span><strong>#{player.rank}</strong></div>
               <div className={`recap-slide-progress ${paused ? 'paused' : ''}`} style={{ '--slide-duration': `${recapDuration(player)}ms` }} aria-hidden="true"><span /></div>
-            </div> : <div className="recap-intro">
+            </article> : <div className="recap-intro">
               <span className="recap-kicker">THE SEASON IS COMPLETE</span>
               <h3>Twenty places.<br /><em>One legacy.</em></h3>
               <p>The players who defined {season.year}.</p>

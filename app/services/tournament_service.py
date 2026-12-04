@@ -6,7 +6,7 @@ from app import models
 from app.domain.enums import MatchStage, MatchStatus, TournamentStatus, TournamentTier, MatchFormats
 from app.services.match_engine import MatchEngine
 from app.services.player_development_service import apply_yearly_progression
-from app.services.transfer_service import reconcile_ai_rosters
+from app.services.transfer_service import reconcile_ai_rosters, run_ai_transfer_window
 
 CIRCUIT_EVENTS = [
     {"month": 1, "name": "IEM Krakow", "tier": TournamentTier.S_TIER, "prize": 1_000_000, "min_rank": 16, "format": "Bo5"},
@@ -1563,6 +1563,11 @@ class TournamentService:
                     break
                 for match in pending:
                     self.play_match(match.id)
+
+        # Midseason market: run after month 6 concludes and before month 7
+        # becomes active. The service records a per-year idempotency marker.
+        if state.current_month == 6:
+            run_ai_transfer_window(self.db, state.current_year)
 
         # Advance month
         next_month = state.current_month + 1

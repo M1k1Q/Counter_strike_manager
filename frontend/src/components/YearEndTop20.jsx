@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './YearEndTop20.css'
 import SeasonRecap from './SeasonRecap.jsx'
 import PlayerAvatar from './PlayerAvatar'
@@ -10,6 +10,7 @@ function YearEndTop20() {
   const [recapSeason, setRecapSeason] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const posterRef = useRef(null)
 
   useEffect(() => {
     let cancelled = false
@@ -45,6 +46,111 @@ function YearEndTop20() {
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [selectedPlayer])
+
+  const downloadPlayerGraphic = async () => {
+    const poster = posterRef.current
+    if (!poster) return
+
+    try {
+      await document.fonts?.ready
+      const bounds = poster.getBoundingClientRect()
+      const scale = 2
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(bounds.width * scale)
+      canvas.height = Math.round(bounds.height * scale)
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('Canvas is unavailable')
+      context.scale(scale, scale)
+      const styles = getComputedStyle(poster)
+      const background = context.createLinearGradient(0, 0, bounds.width, bounds.height)
+      background.addColorStop(0, '#2b2530')
+      background.addColorStop(0.55, '#182235')
+      background.addColorStop(1, '#0b111e')
+      context.fillStyle = background
+      context.fillRect(0, 0, bounds.width, bounds.height)
+
+      const roundRect = (x, y, width, height, radius, color) => {
+        context.fillStyle = color
+        context.beginPath()
+        context.roundRect(x, y, width, height, radius)
+        context.fill()
+      }
+      const text = (value, x, y, font, color, maxWidth) => {
+        context.font = font
+        context.fillStyle = color
+        context.fillText(value, x, y, maxWidth)
+      }
+
+      context.strokeStyle = 'rgba(255,255,255,.15)'
+      context.lineWidth = 1
+      context.strokeRect(0.5, 0.5, bounds.width - 1, bounds.height - 1)
+      roundRect(24, 24, 5, bounds.height - 48, 3, '#f97316')
+      text('YEAR-END TOP 20', 48, 53, '800 14px system-ui, sans-serif', '#fbbf24')
+      text(`${activeYear} SEASON`, 48, 78, '700 12px system-ui, sans-serif', '#a7b0c2')
+
+      const portrait = poster.querySelector('img')
+      if (portrait?.complete && portrait.naturalWidth) {
+        const x = bounds.width - 172
+        const y = 48
+        context.save()
+        context.beginPath()
+        context.arc(x + 58, y + 58, 58, 0, Math.PI * 2)
+        context.clip()
+        context.drawImage(portrait, x, y, 116, 116)
+        context.restore()
+        context.strokeStyle = 'rgba(251,191,36,.8)'
+        context.lineWidth = 2
+        context.beginPath()
+        context.arc(x + 58, y + 58, 59, 0, Math.PI * 2)
+        context.stroke()
+      }
+
+      text(`#${selectedPlayer.rank}`, 48, 165, '900 60px system-ui, sans-serif', '#fbbf24')
+      text(selectedPlayer.player_name, 48, 212, '900 34px system-ui, sans-serif', '#f8fafc', bounds.width - 240)
+      text(`${selectedPlayer.team_name || 'Free agent'}${selectedPlayer.role ? `  ·  ${selectedPlayer.role}` : ''}`, 50, 238, '600 15px system-ui, sans-serif', '#a7b0c2', bounds.width - 100)
+
+      const stats = [
+        ['RATING', Number(selectedPlayer.rating).toFixed(2)],
+        ['MAPS PLAYED', String(selectedPlayer.maps_played)],
+        ['K / D / A', `${selectedPlayer.kills} / ${selectedPlayer.deaths} / ${selectedPlayer.assists}`],
+        ['K/D RATIO', Number(selectedPlayer.kd_ratio).toFixed(2)],
+        ['AVG ADR', Number(selectedPlayer.adr).toFixed(1)],
+        ['K/D DIFF', `${selectedPlayer.kd_diff > 0 ? '+' : ''}${selectedPlayer.kd_diff}`],
+      ]
+      const columns = 3
+      const gap = 12
+      const cardWidth = (bounds.width - 96 - gap * (columns - 1)) / columns
+      const cardHeight = 68
+      const statTop = 272
+      stats.forEach(([label, value], index) => {
+        const x = 48 + (index % columns) * (cardWidth + gap)
+        const y = statTop + Math.floor(index / columns) * (cardHeight + 12)
+        roundRect(x, y, cardWidth, cardHeight, 10, index === 0 ? 'rgba(249,115,22,.13)' : 'rgba(255,255,255,.055)')
+        context.strokeStyle = index === 0 ? 'rgba(249,115,22,.5)' : 'rgba(148,163,184,.18)'
+        context.stroke()
+        text(label, x + 13, y + 24, '800 10px system-ui, sans-serif', '#9ba7bd', cardWidth - 22)
+        text(value, x + 13, y + 50, '800 18px system-ui, sans-serif', index === 0 ? '#fbbf24' : '#f8fafc', cardWidth - 22)
+      })
+
+      const honorY = statTop + 2 * (cardHeight + 12) + 26
+      text(`SEASON HONORS  ·  MVP ${selectedPlayer.mvp_count}  ·  EVP ${selectedPlayer.evp_count}`, 48, honorY, '800 13px system-ui, sans-serif', '#dbe2ee', bounds.width - 96)
+      const honorLines = selectedPlayer.honors?.slice(0, 2) || []
+      honorLines.forEach((honor, index) => {
+        const y = honorY + 17 + index * 32
+        roundRect(48, y, bounds.width - 96, 27, 7, 'rgba(255,255,255,.04)')
+        text(honor.event_name, 60, y + 18, '700 11px system-ui, sans-serif', '#f1f5f9', bounds.width - 190)
+        text(honor.award, bounds.width - 94, y + 18, '900 10px system-ui, sans-serif', honor.award === 'MVP' ? '#fde047' : '#93c5fd', 50)
+      })
+      text('CS MANAGER  ·  SEASON LEADERBOARD', 48, bounds.height - 25, '700 10px system-ui, sans-serif', '#78859c')
+
+      const link = document.createElement('a')
+      link.download = `top-20-${activeYear}-${String(selectedPlayer.player_name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`
+      link.href = canvas.toDataURL('image/png')
+      link.click()
+    } catch (downloadError) {
+      setError(`Could not create player graphic: ${downloadError.message}`)
+    }
+  }
 
   return (
     <section className="year-end-rankings">
@@ -167,6 +273,18 @@ function YearEndTop20() {
                 {selectedPlayer.role ? ` · ${selectedPlayer.role}` : ''}
               </p>
             </header>
+
+            <div className="year-player-poster-tools">
+              <button type="button" className="btn-secondary" onClick={downloadPlayerGraphic}>Download player graphic</button>
+            </div>
+
+            <div className="year-player-poster-source" ref={posterRef} aria-hidden="true">
+              <div className="year-player-poster-kicker">{activeYear} · YEAR-END TOP 20</div>
+              <div className="year-player-poster-name">#{selectedPlayer.rank} {selectedPlayer.player_name}</div>
+              <div className="year-player-poster-team">{selectedPlayer.team_name}{selectedPlayer.role ? ` · ${selectedPlayer.role}` : ''}</div>
+              <div className="year-player-poster-stats">Rating {Number(selectedPlayer.rating).toFixed(2)} · {selectedPlayer.maps_played} maps · {selectedPlayer.kills}/{selectedPlayer.deaths}/{selectedPlayer.assists}</div>
+              <div className="year-player-poster-avatar"><PlayerAvatar player={selectedPlayer} size={1} eager /></div>
+            </div>
 
             <div className="year-player-stat-grid">
               <div className="year-player-stat-card year-player-stat-highlight">

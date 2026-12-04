@@ -90,6 +90,28 @@ def test_role_options_expose_fit_rating_and_training_gaps():
     assert awper_option["fit"] == 0.0
 
 
+def test_role_option_delta_uses_players_current_role_rating_as_baseline():
+    entry = make_player(Rating=85)
+    population = [entry, *make_population()]
+
+    result = RolePlanner(population).options_for(entry, team_rank=5, max_rank=16)
+    entry_option = next(option for option in result["options"] if option["role"] == "entry")
+
+    assert entry_option["role_fit_delta"] == 0
+    assert entry_option["rating_delta"] == entry_option["projected_rating"] - 85
+
+
+def test_role_option_delta_uses_selected_role_rating_as_baseline():
+    player = make_player(selected_role="Support", Rating=85)
+    population = [player, *make_population()]
+
+    result = RolePlanner(population).options_for(player, team_rank=5, max_rank=16)
+    support_option = next(option for option in result["options"] if option["role"] == "support")
+
+    assert support_option["role_fit_delta"] == 0
+    assert support_option["rating_delta"] == support_option["projected_rating"] - 85
+
+
 def test_entry_plan_only_targets_stats_that_affect_entry_ovr():
     entry = make_player()
 

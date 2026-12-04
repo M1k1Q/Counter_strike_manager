@@ -47,6 +47,7 @@ function TournamentCalendar({
 }) {
   const [calendarData, setCalendarData] = useState(null)
   const [eventHistory, setEventHistory] = useState([])
+  const [aiTransferHistory, setAiTransferHistory] = useState([])
   const [selectedCircuitYear, setSelectedCircuitYear] = useState('')
   const [selectedEventId, setSelectedEventId] = useState('')
   const [historyTournament, setHistoryTournament] = useState(null)
@@ -188,9 +189,19 @@ function TournamentCalendar({
     }
   }
 
+  const fetchAITransferHistory = async () => {
+    try {
+      const res = await fetch('/teams/ai-transfer-history')
+      if (res.ok) setAiTransferHistory(await res.json())
+    } catch (err) {
+      console.error('Failed to fetch AI transfer history:', err)
+    }
+  }
+
   useEffect(() => {
     fetchCalendarData()
     fetchRankings()
+    fetchAITransferHistory()
     fetch('/tournaments/history')
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -223,6 +234,7 @@ function TournamentCalendar({
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)
 
       setCalendarData(data)
+      await fetchAITransferHistory()
       const endedYear = completedSeasonYear(calendarData, data)
       if (endedYear !== null) {
         // The advance endpoint archives rankings before returning the new year.
@@ -404,6 +416,10 @@ function TournamentCalendar({
       )
     )
   )
+  const seasonTransfers = aiTransferHistory.filter(
+    (move) => Number(move.year) === Number(calendarData?.current_year)
+  )
+  const latestTransfers = seasonTransfers.slice(0, 8)
   const leaderboardPlayers = tournamentStats?.player_stats || []
   const teamFilterOptions = [...new Map(
     leaderboardPlayers.map((player) => [player.team_id, player.team_name])
@@ -552,6 +568,43 @@ function TournamentCalendar({
           {calendarActionError && <span className="form-error" role="alert">{calendarActionError}</span>}
         </div>
       </div>
+
+      <section className="ai-transfer-market" aria-labelledby="ai-transfer-market-title">
+        <div className="ai-transfer-market-heading">
+          <div>
+            <p className="ai-transfer-market-eyebrow">LEAGUE ROSTER WATCH</p>
+            <h2 id="ai-transfer-market-title">Midseason Transfer Market</h2>
+            <p className="ai-transfer-market-copy">
+              {Number(calendarData?.current_month) === 6
+                ? 'Teams are preparing for the window. AI moves will happen after June events finish.'
+                : Number(calendarData?.current_month) === 7
+                  ? 'The midseason window has wrapped. Here are the AI moves shaping the second half.'
+                  : 'AI teams make their midseason moves after June events, targeting upgrades and promising young talent.'}
+            </p>
+          </div>
+          <div className="ai-transfer-market-count">
+            <strong>{seasonTransfers.length}</strong>
+            <span>{seasonTransfers.length === 1 ? 'AI move' : 'AI moves'} this season</span>
+          </div>
+        </div>
+        {latestTransfers.length > 0 ? (
+          <div className="ai-transfer-list" aria-label="Recent AI transfers">
+            {latestTransfers.map((move) => (
+              <article className="ai-transfer-item" key={move.id}>
+                <span className="ai-transfer-player">{move.player}</span>
+                <span className="ai-transfer-route">
+                  {move.source_team} <span aria-hidden="true">→</span> {move.target_team}
+                </span>
+                <span className="ai-transfer-reason">{move.reason}</span>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="ai-transfer-empty">
+            No AI moves yet this season. The market opens after the June tournaments.
+          </p>
+        )}
+      </section>
 
       <div className="tournament-workspace">
         {/* ── Season Circuit Sidebar ── */}

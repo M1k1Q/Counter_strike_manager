@@ -15,6 +15,7 @@ from app.services.transfer_service import (
     ensure_transfers_unlocked,
     handle_ai_replacement,
     reconcile_ai_rosters,
+    run_ai_transfer_window,
     transfer_lock_name,
 )
 
@@ -383,6 +384,137 @@ def test_reconciliation_prefers_free_agent_to_avoid_creating_another_vacancy(db)
     assert repaired == 1
     assert free_agent.team_id == ai_team.id
     assert higher_rated_team_player.team_id == other_ai_team.id
+
+
+def test_midseason_window_signs_young_high_potential_prospect_to_lower_tier_team(db):
+    manager_team = models.Team(name="Manager", ranking=1, budget=1_000_000)
+    lower_tier = models.Team(name="Lower Tier", ranking=30, budget=2_000_000)
+    db.add_all([manager_team, lower_tier])
+    db.flush()
+    db.add(models.Manager(name="Manager", team_id=manager_team.id, budget=1_000_000))
+    incumbents = [
+        make_player(f"Lower Player {index}", lower_tier.id, 73 + index, "entry")
+        for index in range(5)
+    ]
+    prospect = make_player("Young Prospect", None, 79, "entry")
+    prospect.age = 18
+    prospect.potential = 91
+    prospect.is_active_roster = True
+    db.add_all([*incumbents, prospect])
+    db.commit()
+
+    moved = run_ai_transfer_window(db, 2026)
+
+    assert moved == 1
+    assert prospect.team_id == lower_tier.id
+    assert prospect.is_active_roster is False
+    assert len(db.query(models.Player).filter_by(team_id=lower_tier.id).all()) == 5
+    history = db.query(models.AITransferHistory).one()
+    assert history.reason == "young prospect signing"
+
+
+def test_elite_team_does_not_replace_star_with_low_rated_prospect_for_potential(db):
+    manager_team = models.Team(name="Manager", ranking=20, budget=1_000_000)
+    elite = models.Team(name="Elite", ranking=2, budget=5_000_000)
+    db.add_all([manager_team, elite])
+    db.flush()
+    db.add(models.Manager(name="Manager", team_id=manager_team.id, budget=1_000_000))
+    elite_roster = [
+        make_player(f"Elite Player {index}", elite.id, 75 if index == 0 else 88, "entry")
+        for index in range(5)
+    ]
+    star = elite_roster[0]
+    star.is_active_roster = True
+    prospect = make_player("Low Rated Prospect", None, 78, "entry")
+    prospect.age = 17
+    prospect.potential = 99
+    db.add_all([*elite_roster, prospect])
+    db.commit()
+
+    moved = run_ai_transfer_window(db, 2026)
+
+    assert moved == 0
+    assert prospect.team_id is None
+    assert star.team_id == elite.id
+
+
+def test_ai_trade_replaces_selling_team_player_with_role_matched_free_agent(db):
+    manager_team = models.Team(name="Manager", ranking=1, budget=1_000_000)
+    buyer = models.Team(name="Lower Tier Buyer", ranking=30, budget=5_000_000)
+    seller = models.Team(name="AI Seller", ranking=20, budget=0)
+    db.add_all([manager_team, buyer, seller])
+    db.flush()
+    db.add(models.Manager(name="Manager", team_id=manager_team.id, budget=1_000_000))
+    buyer_roster = [make_player(f"Buyer Player {index}", buyer.id, 70 + index, "entry") for index in range(5)]
+    seller_roster = [make_player(f"Seller Player {index}", seller.id, 70 + index, "entry") for index in range(5)]
+    incoming = make_player("Seller Star", seller.id, 92, "entry")
+    seller_roster[0].team_id = None
+    replacement = make_player("Seller Replacement", None, 82, "entry")
+    db.add_all([*buyer_roster, *seller_roster, incoming, replacement])
+    db.commit()
+
+    moved = run_ai_transfer_window(db, 2026)
+
+    assert moved == 1
+    assert incoming.team_id == buyer.id
+    assert replacement.team_id == seller.id
+    assert len(db.query(models.Player).filter_by(team_id=buyer.id).all()) == 5
+    assert len(db.query(models.Player).filter_by(team_id=seller.id).all()) == 5
+    history = db.query(models.AITransferHistory).one()
+    assert history.source_team_id == seller.id
+
+
+def test_midseason_window_is_idempotent_and_never_touches_manager_roster(db):
+    manager_team = models.Team(name="Manager", ranking=20, budget=1_000_000)
+    ai_team = models.Team(name="AI", ranking=30, budget=2_000_000)
+    db.add_all([manager_team, ai_team])
+    db.flush()
+    db.add(models.Manager(name="Manager", team_id=manager_team.id, budget=1_000_000))
+    manager_roster = [make_player(f"Manager Player {index}", manager_team.id, 80, "entry") for index in range(5)]
+    ai_roster = [make_player(f"AI Player {index}", ai_team.id, 73 + index, "entry") for index in range(5)]
+    prospect = make_player("AI Prospect", None, 78, "entry")
+    prospect.age = 19
+    prospect.potential = 90
+    db.add_all([*manager_roster, *ai_roster, prospect])
+    db.commit()
+
+    assert run_ai_transfer_window(db, 2026) == 1
+    assert run_ai_transfer_window(db, 2026) == 0
+    assert all(player.team_id == manager_team.id for player in manager_roster)
+    assert db.query(models.AITransferHistory).count() == 1
+
+
+def test_midseason_calendar_transition_runs_transfer_window_once(db, monkeypatch):
+    team = models.Team(name="Calendar Team", ranking=1, budget=1_000_000)
+    db.add(team)
+    db.flush()
+    manager = models.Manager(name="Manager", team_id=team.id, budget=1_000_000)
+    event = models.Tournament(
+        name="June Event", tier="S-Tier", prize_pool=100_000, year=2026, month=6,
+        min_rank_required=1, format="Bo3", status="completed",
+    )
+    db.add_all([manager, event])
+    db.flush()
+    state = models.CalendarState(
+        current_year=2026, current_month=6, manager_id=manager.id,
+        active_tournament_id=event.id, tournament_start_pending=False,
+    )
+    db.add(state)
+    db.commit()
+    calls = []
+    monkeypatch.setattr("app.services.tournament_service.run_ai_transfer_window", lambda session, year: calls.append(year) or 0)
+    def complete_fixture_event(service, tournament_id):
+        tournament = db.query(models.Tournament).filter_by(id=tournament_id).first()
+        tournament.status = "completed"
+        db.flush()
+        return tournament
+    monkeypatch.setattr(TournamentService, "initialize_tournament", complete_fixture_event)
+
+    TournamentService(db).advance_calendar()
+
+    assert calls == [2026]
+    db.refresh(state)
+    assert (state.current_year, state.current_month) == (2026, 7)
 
 
 def test_playing_a_match_does_not_change_active_tournament_rosters(db):

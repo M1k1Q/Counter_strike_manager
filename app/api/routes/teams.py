@@ -44,6 +44,31 @@ def repair_ai_rosters(db: Session = Depends(get_db)):
     return {"players_signed": repaired}
 
 
+@router.get("/teams/ai-transfer-history")
+def get_ai_transfer_history(db: Session = Depends(get_db)):
+    moves = (
+        db.query(models.AITransferHistory)
+        .order_by(models.AITransferHistory.created_at.desc(), models.AITransferHistory.id.desc())
+        .limit(100)
+        .all()
+    )
+    return [
+        {
+            "id": move.id,
+            "year": move.year,
+            "player_id": move.player_id,
+            "player": move.player.player if move.player else None,
+            "source_team_id": move.source_team_id,
+            "source_team": move.source_team.name if move.source_team else "Free Agent",
+            "target_team_id": move.target_team_id,
+            "target_team": move.target_team.name if move.target_team else None,
+            "reason": move.reason,
+            "created_at": move.created_at,
+        }
+        for move in moves
+    ]
+
+
 @router.post("/teams/{team_id}/add_player/{player_id}")
 def add_player_to_team(team_id: int, player_id: int, db: Session = Depends(get_db)):
     player = db.query(models.Player).filter(models.Player.id == player_id).first()

@@ -262,6 +262,31 @@ class AIBuyoutOffer(Base):
     ai_team  = relationship("Team", foreign_keys=[ai_team_id])
 
 
+class AITransferWindow(Base):
+    """Idempotency marker for one league-wide transfer window per season."""
+    __tablename__ = "ai_transfer_windows"
+
+    year = Column(Integer, primary_key=True)
+    completed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AITransferHistory(Base):
+    """A completed AI roster move, retained for a future in-game news feed."""
+    __tablename__ = "ai_transfer_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    year = Column(Integer, nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.id"), nullable=False)
+    source_team_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
+    target_team_id = Column(Integer, ForeignKey("teams.id"), nullable=False)
+    reason = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    player = relationship("Player")
+    source_team = relationship("Team", foreign_keys=[source_team_id])
+    target_team = relationship("Team", foreign_keys=[target_team_id])
+
+
 class User(Base):
     __tablename__ = "users"
 

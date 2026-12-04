@@ -134,6 +134,112 @@
   cursor: not-allowed;
 }
 
+.ai-transfer-market {
+  padding: 1.35rem 1.5rem;
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(99, 102, 241, 0.16), transparent 58%),
+    linear-gradient(145deg, rgba(20, 26, 43, 0.96), rgba(12, 17, 29, 0.96));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.ai-transfer-market-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.ai-transfer-market-eyebrow {
+  margin: 0 0 0.35rem;
+  color: #a5b4fc;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.ai-transfer-market h2 {
+  margin: 0;
+  color: #f8fafc;
+  font-size: 1.2rem;
+}
+
+.ai-transfer-market-copy {
+  margin: 0.4rem 0 0;
+  color: #aab4c8;
+  font-size: 0.86rem;
+}
+
+.ai-transfer-market-count {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  color: #aab4c8;
+  font-size: 0.72rem;
+}
+
+.ai-transfer-market-count strong {
+  color: #fbbf24;
+  font-size: 1.7rem;
+  line-height: 1.1;
+}
+
+.ai-transfer-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.ai-transfer-item {
+  display: grid;
+  gap: 0.24rem;
+  min-width: 0;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ai-transfer-player {
+  overflow: hidden;
+  color: #f8fafc;
+  font-size: 0.92rem;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-transfer-route {
+  overflow: hidden;
+  color: #c7d2fe;
+  font-size: 0.79rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-transfer-route span {
+  padding: 0 0.2rem;
+  color: #fbbf24;
+}
+
+.ai-transfer-reason {
+  color: #8b95a8;
+  font-size: 0.7rem;
+  text-transform: capitalize;
+}
+
+.ai-transfer-empty {
+  margin: 1rem 0 0;
+  padding: 0.8rem 0.9rem;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  color: #9ba6ba;
+  font-size: 0.82rem;
+}
+
 /* ── Season Circuit Sidebar ── */
 .circuit-strip-wrapper {
   display: flex;
@@ -1501,6 +1607,18 @@
 }
 
 @media (max-width: 640px) {
+  .ai-transfer-market-heading {
+    align-items: flex-start;
+  }
+
+  .ai-transfer-market-count {
+    align-items: flex-end;
+  }
+
+  .ai-transfer-market {
+    padding: 1rem;
+  }
+
   .stats-leaderboard-section {
     padding: 1rem;
   }

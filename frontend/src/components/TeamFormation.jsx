@@ -179,15 +179,15 @@ function TeamFormation({ team, onSaved }) {
                   return {
                     value: role,
                     label: option
-                      ? `${role} · ${option.projected_rating} (${formatDelta(option.rating_delta)})`
+                      ? `${role} · ${option.projected_rating} (${formatDelta(option.role_fit_delta)})`
                       : role,
                   }
                 }),
               ]}
               className="formation-role-select-wrapper" />
             {selectedOption && (
-              <div className={`formation-role-fit ${selectedOption.rating_delta > 0 ? 'positive' : selectedOption.rating_delta < 0 ? 'negative' : 'neutral'}`}>
-                OVR {selectedOption.projected_rating} ({formatDelta(selectedOption.rating_delta)})
+              <div className={`formation-role-fit ${selectedOption.role_fit_delta > 0 ? 'positive' : selectedOption.role_fit_delta < 0 ? 'negative' : 'neutral'}`}>
+                OVR {selectedOption.projected_rating} ({formatDelta(selectedOption.role_fit_delta)})
               </div>
             )}
             {planGaps.length > 0 && (
